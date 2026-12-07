@@ -201,6 +201,9 @@ class PayrollTracker:
 
     def __init__(self):
         self._task: asyncio.Task | None = None
+        # One poll at a time: the dashboard's refresh button must not stack a
+        # second pass on top of the timer's.
+        self._lock = asyncio.Lock()
         self._warned_no_token = False
 
     async def start(self):
@@ -242,6 +245,10 @@ class PayrollTracker:
 
     async def poll_once(self) -> int:
         """One pass over every watched repository. Returns rows that changed."""
+        async with self._lock:
+            return await self._poll_once()
+
+    async def _poll_once(self) -> int:
         rules = config.payroll_tracker
         if rules is None:
             return 0
@@ -382,6 +389,11 @@ def payload(change) -> dict:
 
 
 payroll_tracker = PayrollTracker()
+
+
+async def refresh() -> int:
+    """Poll now, on demand. Used by the dashboard's refresh button."""
+    return await payroll_tracker.poll_once()
 
 
 def _main():

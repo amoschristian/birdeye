@@ -48,6 +48,9 @@ export function CockpitApp() {
     apps,
     notifications,
     payrollChanges,
+    payrollRefreshing,
+    payrollRefresh,
+    refreshPayroll,
     monitorData,
     spotifyData,
     calendarEvents,
@@ -96,6 +99,16 @@ export function CockpitApp() {
       if (armTimer.current) clearTimeout(armTimer.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!payrollRefresh) return;
+    const { updated } = payrollRefresh;
+    showToast(
+      updated === 0
+        ? 'Payroll board is up to date'
+        : `${updated} payroll change${updated === 1 ? '' : 's'} found`
+    );
+  }, [payrollRefresh, showToast]);
 
   useEffect(() => {
     if (!processAck) return;
@@ -325,6 +338,8 @@ export function CockpitApp() {
                 groups={payrollGroups}
                 page={payrollPage}
                 onPage={setPayrollPage}
+                refreshing={payrollRefreshing}
+                onRefresh={refreshPayroll}
                 onSelect={handleSelectTicket}
                 onAck={handleAckPayroll}
                 onAckAll={handleAckAllPayroll}

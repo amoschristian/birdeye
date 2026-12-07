@@ -208,6 +208,7 @@ Dashboard→Server:
 - `{action:'clear_read'}` — delete all read notifications
 - `{action:'spotify', command:'play_pause'|'next'|'previous'}` — control Spotify
 - `{action:'switch_workspace', workspace}` — switch to numbered workspace
+- `{action:'payroll_refresh'}` — poll Bitbucket now; answers with `{type:'payroll_refreshed', updated}`
 - `{action:'payroll_ack', id}` — acknowledge one tracked payroll change
 - `{action:'payroll_ack_all'}` — acknowledge every unacknowledged change
 - `{action:'payroll_open', url}` — open a pull request in the desktop browser (bitbucket.org URLs only)
@@ -325,6 +326,10 @@ the ones that touch payroll.
   Without that gate the keystroke moved the *dashboard* onto the primary monitor
   instead of the pull request. If the title never matches, the window stays where
   the browser put it — a wrong move is worse than no move.
+- The board's refresh button (`payroll_refresh`) runs `poll_once` immediately
+  instead of waiting for the timer, then reports the number of rows that moved.
+  One poll at a time: the tracker holds a lock, so a manual refresh during a
+  timer pass waits rather than stacking a second run.
 - Only pull requests are watched, not pipeline builds: an open PR against
   `release` is the cheapest signal that a payroll change is on its way in.
 

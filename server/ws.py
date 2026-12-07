@@ -134,6 +134,16 @@ async def broadcast_calendar():
     await _broadcast(_dashboard_conns, payload)
 
 
+async def _refresh_payroll(websocket: WebSocket):
+    """Poll Bitbucket now and tell the dashboard that asked how it went."""
+    try:
+        updated = await payroll_tracker.refresh()
+    except Exception as error:
+        logger.warning(f"payroll refresh failed: {error}")
+        updated = 0
+    await _send(websocket, {"type": "payroll_refreshed", "updated": updated})
+
+
 async def broadcast_payroll_changes():
     """Broadcast the payroll board: unacknowledged changes first, then history."""
     if not _dashboard_conns:
@@ -322,6 +332,12 @@ async def ws_dashboard(websocket: WebSocket):
                 })
                 if success:
                     await broadcast_monitor()
+
+            elif action == "payroll_refresh":
+                # The poll can take seconds on a cold cache, so it runs in its
+                # own task and answers when it is done instead of holding this
+                # connection's receive loop.
+                asyncio.create_task(_refresh_payroll(websocket))
 
             elif action == "payroll_ack":
                 change_id = data.get("id")

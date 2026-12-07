@@ -8,6 +8,8 @@ interface Props {
   groups: PayrollGroup[];
   page: number;
   onPage: (page: number) => void;
+  refreshing: boolean;
+  onRefresh: () => void;
   onSelect: (group: PayrollGroup) => void;
   onAck: (group: PayrollGroup) => void;
   onAckAll: () => void;
@@ -20,7 +22,7 @@ const PER_PAGE = 4;
  * open in, newest and unacknowledged first. A row leaves the top half only when
  * the user acknowledges it, so a change cannot scroll away unseen.
  */
-export function PayrollScreen({ groups, page, onPage, onSelect, onAck, onAckAll }: Props) {
+export function PayrollScreen({ groups, page, onPage, refreshing, onRefresh, onSelect, onAck, onAckAll }: Props) {
   const unseen = groups.filter((group) => !group.seen);
   const slice = pageSlice(groups, page, PER_PAGE);
 
@@ -39,6 +41,22 @@ export function PayrollScreen({ groups, page, onPage, onSelect, onAck, onAckAll 
         <span class="spacer" />
 
         <Pager page={slice.page} pages={slice.pages} onChange={onPage} />
+
+        <button
+          type="button"
+          class={'btn btn--sm btn--icon' + (refreshing ? ' is-busy' : '')}
+          aria-label="Check Bitbucket now"
+          title="Check Bitbucket now"
+          disabled={refreshing}
+          onClick={onRefresh}
+        >
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="23 4 23 10 17 10" />
+            <polyline points="1 20 1 14 7 14" />
+            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10" />
+            <path d="M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+          </svg>
+        </button>
 
         <button type="button" class="btn btn--sm" disabled={seenAll} onClick={onAckAll}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

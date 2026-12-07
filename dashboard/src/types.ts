@@ -97,6 +97,7 @@ export type ServerMessage =
   | ServerSpotifyMessage
   | ServerCalendarMessage
   | ServerPayrollChangesMessage
+  | ServerPayrollRefreshedMessage
   | ServerProcessAckMessage;
 
 export interface ClientFocusAction {
@@ -132,7 +133,7 @@ export interface ServerWorkspaceAckMessage {
   success: boolean;
 }
 
-export type ClientMessage = ClientFocusAction | ClientMarkReadAction | ClientNotificationDeleteAction | ClientClearReadAction | ClientMarkAllReadAction | ClientSwitchWorkspaceAction | ClientSpotifyAction | ClientPayrollAckAction | ClientPayrollAckAllAction | ClientPayrollOpenAction | ClientKillProcessAction;
+export type ClientMessage = ClientFocusAction | ClientMarkReadAction | ClientNotificationDeleteAction | ClientClearReadAction | ClientMarkAllReadAction | ClientSwitchWorkspaceAction | ClientSpotifyAction | ClientPayrollRefreshAction | ClientPayrollAckAction | ClientPayrollAckAllAction | ClientPayrollOpenAction | ClientKillProcessAction;
 
 // ── Monitor types ─────────────────────────────────────────────────
 
@@ -272,6 +273,15 @@ export interface PayrollChange {
 export interface ServerPayrollChangesMessage {
   type: 'payroll_changes';
   changes: PayrollChange[];
+}
+
+export interface ServerPayrollRefreshedMessage {
+  type: 'payroll_refreshed';
+  updated: number;
+}
+
+export interface ClientPayrollRefreshAction {
+  action: 'payroll_refresh';
 }
 
 export interface ClientPayrollAckAction {
