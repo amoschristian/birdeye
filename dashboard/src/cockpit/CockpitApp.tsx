@@ -14,6 +14,8 @@ import {
 import { Dock, type Screen } from './components/Dock';
 import { HomeScreen } from './components/HomeScreen';
 import { TrafficScreen } from './components/TrafficScreen';
+import { RoomsScreen } from './components/RoomsScreen';
+import { roomGroupCounts, type RoomGroupCount } from '../utils/rooms';
 import { TasksScreen } from './components/TasksScreen';
 import { ProcessesScreen } from './components/ProcessesScreen';
 import { CalendarScreen } from './components/CalendarScreen';
@@ -78,6 +80,7 @@ export function CockpitApp() {
   const [screen, setScreen] = useState<Screen>('home');
   const [filter, setFilter] = useState<GroupFilter>('all');
   const [appFilter, setAppFilter] = useState<string | null>(null);
+  const [roomPage, setRoomPage] = useState(0);
   const [trafficPage, setTrafficPage] = useState(0);
   const [taskPage, setTaskPage] = useState(0);
   const [planPage, setPlanPage] = useState(0);
@@ -139,7 +142,17 @@ export function CockpitApp() {
   );
   const priority = useMemo(() => sortByAttention(unread).filter(isPriority), [unread]);
   const ranked = useMemo(() => sortByAttention(unread), [unread]);
-  const condition: Condition = priority.length > 0 ? 'red' : unread.length > 0 ? 'warn' : 'ok';
+  // Rooms are a separate source: they never light the panel or the Inbox count.
+  const primaryUnread = useMemo(
+    () => unread.filter((notification) => !notification.room_scope),
+    [unread]
+  );
+  const condition: Condition =
+    priority.length > 0 ? 'red' : primaryUnread.length > 0 ? 'warn' : 'ok';
+
+  // The Rooms screen owns these groups exclusively: no other screen renders them.
+  const rooms = useMemo(() => roomGroupCounts(unread, apps), [unread, apps]);
+  const roomCount = rooms.reduce((total, room) => total + room.count, 0);
   const taskAttention = useMemo(() => taskAttentionCount(todos), [todos]);
   const planCount = useMemo(() => {
     const now = Date.now() / 1000;
@@ -170,29 +183,39 @@ export function CockpitApp() {
   };
 
   const handleMarkAll = () => {
+    // Room rows are never on this board, so "all" means primary everywhere.
     if (appFilter) {
-      markAllRead(appFilter);
+      markAllRead(appFilter, '');
     } else if (filter === 'all') {
-      markAllRead();
+      markAllRead(undefined, '');
     } else {
       for (const app of apps) {
-        if (app.group === filter) markAllRead(app.id);
+        if (app.group === filter) markAllRead(app.id, '');
       }
     }
     showToast('All marked read');
   };
 
+  const handleMarkAllRoom = (room: RoomGroupCount) => {
+    markAllRead(room.appId, room.key);
+    showToast(`All ${room.label} marked read`);
+  };
+
+  // Closing a screen returns to Home and clears the filter it was opened with,
+  // so opening the same channel again starts from the whole board.
+  const handleScreenEmpty = useCallback(() => {
+    setAppFilter(null);
+    setRoomPage(0);
+    setScreen('home');
+  }, []);
+
   const handleOpenChannel = (appId: string) => {
+    // A card is the app's primary channel, never a room.
     setAppFilter(appId);
     setFilter('all');
     setTrafficPage(0);
     setScreen('traffic');
   };
-
-  const handleTrafficEmpty = useCallback(() => {
-    setAppFilter(null);
-    setScreen('home');
-  }, []);
 
   const handleKill = (pid: number) => {
     if (killedPids.has(pid)) return;
@@ -287,7 +310,21 @@ export function CockpitApp() {
               onOpen={handleOpen}
               onMarkRead={handleMarkRead}
               onMarkAll={handleMarkAll}
-              onEmpty={handleTrafficEmpty}
+              onEmpty={handleScreenEmpty}
+            />
+          )}
+
+          {screen === 'rooms' && (
+            <RoomsScreen
+              rooms={rooms}
+              unread={ranked}
+              apps={apps}
+              page={roomPage}
+              onPage={setRoomPage}
+              onOpen={handleOpen}
+              onMarkRead={handleMarkRead}
+              onMarkAll={handleMarkAllRoom}
+              onEmpty={handleScreenEmpty}
             />
           )}
 
@@ -356,6 +393,8 @@ export function CockpitApp() {
           onSelect={handleSelectScreen}
           planCount={planCount}
           taskCount={taskAttention}
+          hasRooms={rooms.length > 0}
+          roomCount={roomCount}
           muted={soundMuted}
           onToggleMute={toggleSoundMuted}
           spotify={spotifyData}

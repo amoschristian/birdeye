@@ -12,6 +12,8 @@ regardless of when they arrived.
 import re
 import logging
 
+import room_scope
+
 logger = logging.getLogger(__name__)
 
 # ── User identifiers ──────────────────────────────────────────────
@@ -100,11 +102,10 @@ def is_dm_notification(app_id: str, summary: str) -> bool:
         return True
 
     if app_id == "google-chat":
-        # Google Chat DMs typically have no room prefix in the summary.
-        # If summary is short and contains no "#" or room indicators, it's likely a DM.
-        if "#" in summary or summary.startswith("["):
-            return False
-        return True
+        # A room message names its room — "Aisyah (HRE PRO Code Review)", or
+        # "Thread in: <room>". Only a bare summary is a person, so only that is
+        # a DM. Treating every space message as a DM pinned the whole app.
+        return room_scope.room_of(summary) == summary.strip()
 
     # For other apps (WhatsApp, Telegram), content-based detection is more reliable.
     # These are also less structured, so we lean on mention detection instead.

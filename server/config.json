@@ -44,6 +44,18 @@
         "notification - chat",
         "chat"
       ],
+      "roomGroups": [
+        {
+          "key": "review",
+          "label": "Review",
+          "rooms": ["HRE PRO Code Review"]
+        },
+        {
+          "key": "ci",
+          "label": "CI",
+          "rooms": ["Notification"]
+        }
+      ],
       "sound": "default"
     },
     "whatsapp": {

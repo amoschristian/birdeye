@@ -54,6 +54,11 @@ export function groupOf(apps: AppConfig[], appId: string): string {
  * conversation was on screen, so its unread messages go together.
  */
 function conversationKey(notification: Notification): string {
+  // The server already resolved the room, which folds "Thread in: <room>" and
+  // bare-room reactions into the same conversation as the room's messages.
+  if (notification.room) {
+    return `${notification.app_id}:room:${notification.room.toLowerCase()}`;
+  }
   return parseGroupKey(notification.app_id, notification.summary).key;
 }
 

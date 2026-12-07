@@ -4,6 +4,7 @@ import logging
 from datetime import datetime, timedelta
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+import room_scope
 import state
 import wm
 from db import db
@@ -525,7 +526,23 @@ async def ws_dashboard(websocket: WebSocket):
 
             elif action == "mark_all_read":
                 app_id = data.get("appId")
-                count = db.mark_all_read(app_id if app_id else None)
+                scope = data.get("scope")
+                if scope is not None:
+                    # Scope is derived from the summary, so the row set is
+                    # resolved here rather than in SQL. "" means the primary
+                    # view: every row with no room group. Without appId it
+                    # applies to every app, which is what the main board's
+                    # "mark all read" clears — room traffic has its own button.
+                    targets = [config.get(app_id)] if app_id else config.get_enabled()
+                    ids = [
+                        n.id
+                        for app in targets if app is not None
+                        for n in db.get_unread_for_app(app.id)
+                        if (room_scope.room_group(app, n.summary) or {}).get("key", "") == scope
+                    ]
+                    count = db.mark_read_many(ids)
+                else:
+                    count = db.mark_all_read(app_id if app_id else None)
                 if count > 0:
                     await broadcast_state()
 

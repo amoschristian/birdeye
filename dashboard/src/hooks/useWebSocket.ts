@@ -29,7 +29,7 @@ interface UseWebSocketReturn {
   setEventSoundMuted: (muted: boolean) => void;
   markRead: (id: number) => void;
   deleteNotification: (id: number) => void;
-  markAllRead: (appId?: string) => void;
+  markAllRead: (appId?: string, scope?: string | null) => void;
   clearRead: () => void;
   focusApp: (appId: string, notifId?: number) => void;
   killProcess: (pid: number) => void;
@@ -138,8 +138,12 @@ export function useWebSocket(host: string): UseWebSocketReturn {
           setTabs(data.tabs);
         } else if (data.type === 'notification') {
           setNotifications((prev) => [data.notification, ...prev].slice(0, 200));
-          const app = appsRef.current.find((a) => a.id === data.notification.app_id);
-          playSound(app?.sound || 'default');
+          // A deploy/test room is read on the user's schedule, so it never
+          // chimes — the split would be cosmetic otherwise.
+          if (!data.notification.room_scope) {
+            const app = appsRef.current.find((a) => a.id === data.notification.app_id);
+            playSound(app?.sound || 'default');
+          }
         } else if (data.type === 'notification_read') {
           setNotifications((prev) =>
             prev.map((n) => (n.id === data.id ? { ...n, is_read: true } : n))
@@ -264,13 +268,21 @@ export function useWebSocket(host: string): UseWebSocketReturn {
     setNotifications((prev) => prev.filter((n) => !n.is_read));
   }, [sendMessage]);
 
-  const markAllRead = useCallback((appId?: string) => {
-    sendMessage({ action: 'mark_all_read', appId });
-    // Optimistically mark all unread as read
+  const markAllRead = useCallback((appId?: string, scope?: string | null) => {
+    // Omitting scope marks everything; "" marks the primary view only, which
+    // is what the main board clears so room traffic is not swept away unseen.
+    const scoped = scope !== undefined;
+    sendMessage({
+      action: 'mark_all_read',
+      appId,
+      ...(scoped ? { scope: scope ?? '' } : {}),
+    });
+    // Optimistically mark the same rows read
     setNotifications((prev) =>
       prev.map((n) => {
         if (n.is_read) return n;
         if (appId && n.app_id !== appId) return n;
+        if (scoped && (n.room_scope ?? '') !== (scope ?? '')) return n;
         return { ...n, is_read: true };
       })
     );

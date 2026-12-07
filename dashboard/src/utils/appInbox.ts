@@ -48,7 +48,9 @@ export function buildAppInboxes(notifications: Notification[], apps: AppConfig[]
     for (const notification of notifications) {
       if (notification.app_id !== app.id) continue;
       if (notification.is_read) read.push(notification);
-      else unread.push(notification);
+      // Room traffic never counts here: the card is the primary channel only,
+      // and rooms are opened from the Inbox board.
+      else if (!notification.room_scope) unread.push(notification);
     }
 
     unread.sort(byAttentionThenRecency);

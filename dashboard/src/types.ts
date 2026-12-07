@@ -8,6 +8,13 @@ export interface TabState {
   last_time: number;
 }
 
+/** Rooms of an app that get their own view instead of its primary channel. */
+export interface RoomGroupConfig {
+  key: string;
+  label: string;
+  rooms: string[];
+}
+
 export interface AppConfig {
   id: string;
   name: string;
@@ -17,6 +24,7 @@ export interface AppConfig {
   sound: string;
   enabled: boolean;
   unread: number; // populated from SQLite, not from TabState
+  roomGroups?: RoomGroupConfig[];
 }
 
 export interface Notification {
@@ -38,6 +46,10 @@ export interface Notification {
   decided_at: number | null;
   attention_score: number;
   attention_band: 'pinned' | 'top' | 'current' | 'unclassified' | 'quiet';
+  // Room the notification came from, and the configured group it belongs to
+  // (null for the app's primary view). Derived server-side from the summary.
+  room?: string;
+  room_scope?: string | null;
 }
 
 export interface ServerStateMessage {
@@ -112,6 +124,8 @@ export interface ClientClearReadAction {
 export interface ClientMarkAllReadAction {
   action: 'mark_all_read';
   appId?: string;
+  /** Room group inside the app; "" is its primary view, omitted is the whole app. */
+  scope?: string;
 }
 
 export interface ServerWorkspaceAckMessage {

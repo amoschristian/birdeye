@@ -1,9 +1,8 @@
 import { useEffect } from 'preact/hooks';
 import type { AppConfig, Notification } from '../../types';
-import { messageText, notificationSender } from '../../utils/conversations';
-import { formatRelativeTime } from '../../utils/time';
-import { appOf, groupOf, isPriority, pageSlice, pad, type GroupFilter } from '../helpers';
+import { appOf, groupOf, pageSlice, type GroupFilter } from '../helpers';
 import { ChannelIcon } from './ChannelIcon';
+import { NotificationRow } from './NotificationRow';
 import { Pager } from './Pager';
 
 interface Props {
@@ -35,26 +34,29 @@ export function TrafficScreen({
   onMarkAll,
   onEmpty,
 }: Props) {
-  const work = unread.filter((notification) => groupOf(apps, notification.app_id) === 'work').length;
-  const personal = unread.filter(
+  // Room traffic is not this board's business — it lives on the Rooms screen,
+  // so the Inbox stays the inbox and nothing else.
+  const board = unread.filter((notification) => !notification.room_scope);
+  const work = board.filter((notification) => groupOf(apps, notification.app_id) === 'work').length;
+  const personal = board.filter(
     (notification) => groupOf(apps, notification.app_id) === 'personal'
   ).length;
 
-  let filtered =
-    filter === 'all'
-      ? unread
-      : unread.filter((notification) => groupOf(apps, notification.app_id) === filter);
+  const filtered = appFilter
+    ? board.filter((notification) => notification.app_id === appFilter)
+    : filter === 'all'
+      ? board
+      : board.filter((notification) => groupOf(apps, notification.app_id) === filter);
 
-  if (appFilter) {
-    filtered = filtered.filter((notification) => notification.app_id === appFilter);
-  }
-
-  const slice = pageSlice(filtered, page);
+  const slice = pageSlice(filtered, page, 4);
   const activeApp = appFilter ? appOf(apps, appFilter) : undefined;
 
+  // Clearing the last row means the board has nothing left to show, so it
+  // closes itself instead of leaving a dead screen open. A group filter with
+  // nothing in it stays open — the user can switch back to All from there.
   useEffect(() => {
-    if (unread.length === 0 || (appFilter && filtered.length === 0)) onEmpty();
-  }, [unread.length, appFilter, filtered.length, onEmpty]);
+    if (board.length === 0 || (appFilter && filtered.length === 0)) onEmpty();
+  }, [board.length, appFilter, filtered.length, onEmpty]);
 
   return (
     <section class="screen" aria-label="Traffic">
@@ -77,7 +79,7 @@ export function TrafficScreen({
               class={'seg__opt ' + (filter === 'all' ? 'is-active' : '')}
               onClick={() => onFilter('all')}
             >
-              All <b>{unread.length}</b>
+              All <b>{board.length}</b>
             </button>
             <button
               type="button"
@@ -115,45 +117,16 @@ export function TrafficScreen({
         {slice.items.length === 0 ? (
           <div class="empty">No unread traffic</div>
         ) : (
-          slice.items.map((notification, index) => {
-            const app = appOf(apps, notification.app_id);
-            const priority = isPriority(notification);
-
-            return (
-              <div class={'row' + (priority ? ' row--priority' : '')} key={notification.id}>
-                <button
-                  type="button"
-                  class="row__main"
-                  onClick={() => onOpen(notification)}
-                  aria-label={`${notificationSender(notification) || notification.app_name}: ${messageText(notification)}`}
-                >
-                  <span class="row__index">{pad(slice.page * 4 + index + 1)}</span>
-                  <span class="row__icon">
-                    <ChannelIcon app={app} />
-                  </span>
-                  <span class="row__who">
-                    <span class="row__sender">
-                      {notificationSender(notification) || app?.name || notification.app_name}
-                    </span>
-                    <span class="row__channel">{app?.name ?? notification.app_name}</span>
-                  </span>
-                  <span class="row__msg">{messageText(notification)}</span>
-                  <span class="row__time">{formatRelativeTime(notification.created_at)}</span>
-                </button>
-
-                <button
-                  type="button"
-                  class="row__check"
-                  aria-label="Mark conversation as read"
-                  onClick={() => onMarkRead(notification.id)}
-                >
-                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <polyline points="20 6 9 17 4 12" />
-                  </svg>
-                </button>
-              </div>
-            );
-          })
+          slice.items.map((notification, index) => (
+            <NotificationRow
+              key={notification.id}
+              notification={notification}
+              index={slice.page * 4 + index + 1}
+              apps={apps}
+              onOpen={onOpen}
+              onMarkRead={onMarkRead}
+            />
+          ))
         )}
       </div>
     </section>

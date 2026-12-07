@@ -38,6 +38,8 @@ from pathlib import Path
 
 import httpx
 
+import room_scope
+from config_loader import config
 from db import db, Notification
 from notif_importance import has_direct_mention, has_handle_mention, is_dm_notification
 
@@ -133,6 +135,10 @@ def cmd_binary() -> str | None:
 def start(notification: Notification, app=None) -> None:
     """Classify in the background. Never blocks the caller."""
     global _warned_disabled
+    # A deploy/test room is answered by its room, not by the model: spending a
+    # model call per pipeline alert would buy a ranking nothing reads.
+    if room_scope.is_noise(app or config.get(notification.app_id), notification.summary):
+        return
     if not enabled():
         if not _warned_disabled:
             logger.info("Jev disabled: no CMD_API_KEY and no Command Code CLI")
@@ -358,6 +364,11 @@ def addressed_to_me(notification: Notification) -> bool:
 
 
 def attention_of(notification: Notification) -> Attention:
+    # Room scope outranks attention: a pipeline alert is unanswered by design,
+    # so it never earns a band that competes with a person waiting on a reply.
+    if room_scope.is_noise(config.get(notification.app_id), notification.summary):
+        return Attention(score=0.0, band="quiet", important=False)
+
     attention = _derived_attention(notification)
     if attention.band == "pinned" or not addressed_to_me(notification):
         return attention
@@ -402,6 +413,9 @@ def _derived_attention(notification: Notification) -> Attention:
 def notification_payload(notification: Notification) -> dict:
     """Wire shape: the row plus what the panel needs, all derived here."""
     payload = dict(notification.__dict__)
+    group = room_scope.room_group(config.get(notification.app_id), notification.summary)
+    payload["room"] = room_scope.room_of(notification.summary)
+    payload["room_scope"] = group["key"] if group else None
     attention = attention_of(notification)
     payload["is_important"] = attention.important
     payload["attention_score"] = round(attention.score, 4)

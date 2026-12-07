@@ -45,6 +45,7 @@ export function HomeScreen({
             if (!app) return null;
 
             const latest = inbox.unread[0] ?? null;
+            // Room traffic is not this card's business — it lives in the Inbox.
             const quiet = inbox.unreadCount === 0;
             const important = inbox.importantCount > 0;
             const sender = latest ? notificationSender(latest) : '';

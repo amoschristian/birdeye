@@ -19,6 +19,9 @@ class AppConfig:
     windowClass: Optional[str] = None
     desktopId: Optional[str] = None  # .desktop file ID for gtk-launch (Wayland native apps)
     matchKeywords: list[str] = field(default_factory=list)  # for matching D-Bus notifications by title/body
+    # Rooms of this app that get their own view instead of the primary channel.
+    # [{key, label, rooms: [room name]}]
+    roomGroups: list[dict] = field(default_factory=list)
     group: str = ""  # "work" or "personal" for sidebar grouping
     icon: str = "🔔"
     sound: str = "default"
@@ -50,6 +53,7 @@ class Config:
                 windowClass=app_data.get("windowClass"),
                 desktopId=app_data.get("desktopId"),
                 matchKeywords=app_data.get("matchKeywords", []),
+                roomGroups=app_data.get("roomGroups", []),
                 group=app_data.get("group", ""),
                 icon=app_data.get("icon", "🔔"),
                 sound=app_data.get("sound", "default"),
@@ -80,6 +84,7 @@ class Config:
                 "icon": a.icon,
                 "sound": a.sound,
                 "enabled": a.enabled,
+                "roomGroups": a.roomGroups,
             }
             for a in self.get_enabled()
         ]

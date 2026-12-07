@@ -720,6 +720,95 @@
     overflow: hidden;
   }
 
+  /* ── CI/CD split view ──────────────────────────────────────── */
+
+  .split {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+
+  .split__col {
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--panel);
+    border: 1px solid var(--edge);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+
+  .split__head {
+    flex: none;
+    height: 52px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 4px 0 14px;
+    background: var(--hull);
+    border-bottom: 1px solid var(--edge);
+  }
+
+  .split__label {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--ink);
+  }
+
+  .split__count {
+    font-family: var(--mono);
+    font-size: 15px;
+    color: var(--amber);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .split__mark {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    display: grid;
+    place-items: center;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    color: var(--ok);
+    cursor: pointer;
+  }
+
+  .split__mark:disabled { color: var(--faint); cursor: default; }
+  .split__mark:active:not(:disabled) { filter: brightness(1.1); }
+  .split__mark:hover:not(:disabled) { background: var(--panel-hi); border-color: var(--edge); }
+
+  .split__rows {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 6px;
+    overflow: hidden;
+  }
+
+  /* Half-width row: no index column, sender and message stacked. Four of them
+     plus gaps and padding fit the 277px a column has left under its header. */
+  .row--compact { height: 60px; }
+
+  .row--compact .row__main {
+    grid-template-columns: 40px minmax(0, 1fr) 54px;
+    gap: 10px;
+    padding: 0 12px;
+  }
+
+  .row--compact .row__who { gap: 2px; }
+  .row--compact .row__sender { font-size: 15px; }
+  .row--compact .row__msg { font-size: 15px; color: var(--dim); }
+  .row--compact .row__check { width: 60px; height: 60px; }
+
   .app-chip {
     height: 52px;
     flex: none;

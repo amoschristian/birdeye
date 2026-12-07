@@ -2,13 +2,15 @@ import type { SpotifyState } from '../../types';
 import { Marquee } from './Marquee';
 import { SpotifyArt } from './SpotifyArt';
 
-export type Screen = 'home' | 'traffic' | 'plan' | 'tasks' | 'processes';
+export type Screen = 'home' | 'traffic' | 'rooms' | 'plan' | 'tasks' | 'processes';
 
 interface Props {
   screen: Screen;
   onSelect: (screen: Screen) => void;
   planCount: number;
   taskCount: number;
+  hasRooms: boolean;
+  roomCount: number;
   muted: boolean;
   onToggleMute: () => void;
   spotify: SpotifyState | null;
@@ -21,6 +23,8 @@ export function Dock({
   onSelect,
   planCount,
   taskCount,
+  hasRooms,
+  roomCount,
   muted,
   onToggleMute,
   spotify,
@@ -45,6 +49,23 @@ export function Dock({
         </svg>
         <span class="dock__label">Home</span>
       </button>
+
+      {hasRooms && (
+        <button
+          type="button"
+          class={'dock__btn ' + (screen === 'rooms' ? 'is-active' : '')}
+          onClick={() => onSelect('rooms')}
+        >
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="12 2 2 7 12 12 22 7 12 2" />
+            <polyline points="2 17 12 22 22 17" />
+            <polyline points="2 12 12 17 22 12" />
+          </svg>
+          <span class="dock__label">
+            CI/CD {roomCount > 0 && <span class="dock__count">{roomCount}</span>}
+          </span>
+        </button>
+      )}
 
       <button
         type="button"

@@ -447,6 +447,63 @@ class Database:
             logger.error(f"mark_all_read failed: {e}")
             return 0
 
+    def get_unread_for_app(self, app_id: str) -> list[Notification]:
+        """Every unread row for one app — unbounded, unlike get_all's window.
+        Used where the row set is resolved in Python by a derived rule."""
+        if not self._usable:
+            return []
+        try:
+            conn = self._connect()
+            rows = conn.execute(
+                "SELECT id, app_id, app_name, summary, body, is_read, created_at, "
+                "COALESCE(notif_id, NULL) AS notif_id, "
+                "COALESCE(x_shell_sender, '') AS x_shell_sender, "
+                "COALESCE(is_important, 0) AS is_important, "
+                "needs_me, urgency, jev_model, decided_at "
+                "FROM notifications WHERE app_id=? AND is_read=0",
+                (app_id,),
+            ).fetchall()
+            return [
+                Notification(
+                    id=r["id"],
+                    app_id=r["app_id"],
+                    app_name=r["app_name"],
+                    summary=r["summary"],
+                    body=r["body"],
+                    is_read=bool(r["is_read"]),
+                    created_at=r["created_at"],
+                    notif_id=r["notif_id"],
+                    x_shell_sender=r["x_shell_sender"] or "",
+                    is_important=bool(r["is_important"]),
+                    needs_me=r["needs_me"],
+                    urgency=r["urgency"],
+                    jev_model=r["jev_model"],
+                    decided_at=r["decided_at"],
+                )
+                for r in rows
+            ]
+        except sqlite3.Error as e:
+            logger.error(f"get_unread_for_app({app_id}) failed: {e}")
+            return []
+
+    def mark_read_many(self, notification_ids: list[int]) -> int:
+        """Mark a specific set of rows read — used when the set is decided by
+        a derived rule (room scope) rather than by app_id alone."""
+        if not self._usable or not notification_ids:
+            return 0
+        try:
+            conn = self._connect()
+            placeholders = ",".join("?" for _ in notification_ids)
+            cur = conn.execute(
+                f"UPDATE notifications SET is_read=1 WHERE is_read=0 AND id IN ({placeholders})",
+                notification_ids,
+            )
+            conn.commit()
+            return cur.rowcount
+        except sqlite3.Error as e:
+            logger.error(f"mark_read_many failed: {e}")
+            return 0
+
     def clear_read(self) -> int:
         """Delete all read notifications. Returns count of deleted rows."""
         if not self._usable:
