@@ -305,8 +305,18 @@ the ones that touch payroll.
   else the source branch, else `repo#pr`. Acknowledging acknowledges the group.
 - The board is the dock's **Payroll** screen (4 tickets per page, `Ack all` in
   the header); the Home aside shows the newest four. Tapping a row opens the
-  group's primary PR (backend first) in the desktop browser and acknowledges it;
-  the check button acknowledges without opening.
+  ticket's detail screen, where every PR in it is its own tap target — a ticket
+  spans yuvohub and yuvo-web, so the panel cannot pick a half for the user. The
+  row's check button acknowledges the whole ticket, the check on a detail row
+  acknowledges that one PR, and `Ack ticket` in the detail header clears the
+  rest.
+- `{action:'payroll_open', url}` runs `wm.open_url`, which opens a **new**
+  browser window (a tab would land in the dashboard's own window on the panel)
+  and then sends GNOME's `move-to-monitor-up/down/left/right` keystroke toward
+  the primary screen. The direction is computed from `xrandr --listmonitors`, so
+  it follows the desk layout; when the window already opened on the primary the
+  move is a no-op, because the primary has no neighbour in that direction. Only
+  a two-monitor desk is moved; with more, the window is left where it opens.
 - Only pull requests are watched, not pipeline builds: an open PR against
   `release` is the cheapest signal that a payroll change is on its way in.
 

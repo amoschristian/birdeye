@@ -115,17 +115,13 @@ def _parse_accelerator(accelerator: str) -> list[int]:
     return modifiers + keys
 
 
-def _get_gnome_workspace_binding(workspace_num: int) -> str | None:
-    """
-    Read the GNOME keybinding for switch-to-workspace-N from gsettings.
-    Returns the first accelerator string (e.g. '<Super>Home') or None.
-    """
+def _get_keybinding(key: str) -> str | None:
+    """Read a wm keybinding's first accelerator from gsettings, or None."""
     if not shutil.which("gsettings"):
         return None
     try:
         result = subprocess.run(
-            ["gsettings", "get", "org.gnome.desktop.wm.keybindings",
-             f"switch-to-workspace-{workspace_num}"],
+            ["gsettings", "get", "org.gnome.desktop.wm.keybindings", key],
             capture_output=True, text=True, timeout=3,
         )
         if result.returncode != 0:
@@ -140,8 +136,13 @@ def _get_gnome_workspace_binding(workspace_num: int) -> str | None:
             return match.group(1)
         return None
     except (subprocess.TimeoutExpired, FileNotFoundError) as e:
-        logger.debug(f"gsettings workspace binding lookup failed: {e}")
+        logger.debug(f"gsettings binding lookup failed for {key}: {e}")
         return None
+
+
+def _get_gnome_workspace_binding(workspace_num: int) -> str | None:
+    """Read the GNOME keybinding for switch-to-workspace-N."""
+    return _get_keybinding(f"switch-to-workspace-{workspace_num}")
 
 
 # ── Helpers ────────────────────────────────────────────────────────
@@ -157,13 +158,117 @@ def _run(args: list[str], timeout: int = 3) -> bool:
 
 
 def open_url(url: str) -> bool:
-    """Hand a URL to the desktop's default browser.
+    """Open a URL in the desktop browser, on the primary monitor.
 
-    xdg-open returns once the browser has accepted the request, so a second
-    of timeout is not enough on a cold start; 10s covers it without holding
-    the event loop (callers run this in a thread).
+    xdg-open reuses whichever browser window was used last, and on this desk
+    that is the dashboard's own window on the seven-inch panel — the page would
+    open behind the dashboard. A new window plus one move-to-monitor keystroke
+    puts it on the main screen; when the window already opened there the move
+    is a no-op, because the primary monitor has no neighbour in that direction.
     """
-    return _run(["xdg-open", url], timeout=10)
+    browser = _default_browser()
+    if browser:
+        opened = _run([browser, "--new-window", url], timeout=10)
+    else:
+        opened = _run(["xdg-open", url], timeout=10)
+    if not opened:
+        opened = _run(["xdg-open", url], timeout=10)
+    if not opened:
+        return False
+
+    # The window has to exist and hold focus before a keystroke can move it.
+    time.sleep(1.5)
+    _move_focused_window_to_primary()
+    return True
+
+
+def _default_browser() -> str | None:
+    """The default browser's binary, from the xdg desktop entry."""
+    if not shutil.which("xdg-settings"):
+        return None
+    try:
+        result = subprocess.run(
+            ["xdg-settings", "get", "default-web-browser"],
+            capture_output=True, text=True, timeout=3,
+        )
+    except (subprocess.TimeoutExpired, FileNotFoundError):
+        return None
+    entry = result.stdout.strip()
+    if not entry.endswith(".desktop"):
+        return None
+    binary = shutil.which(entry[: -len(".desktop")])
+    return binary
+
+
+def _monitor_layout() -> list[dict]:
+    """Monitors as laid out by the compositor, primary flagged.
+
+    xrandr reads the XWayland layout, which mirrors the Wayland one; it is the
+    only geometry available without asking GNOME Shell.
+    """
+    if not shutil.which("xrandr"):
+        return []
+    try:
+        result = subprocess.run(
+            ["xrandr", "--listmonitors"], capture_output=True, text=True, timeout=3,
+        )
+    except (subprocess.TimeoutExpired, FileNotFoundError):
+        return []
+    monitors = []
+    for line in result.stdout.splitlines():
+        match = re.match(
+            r"\s*\d+:\s+([+*]*)(\S+)\s+(\d+)/\d+x(\d+)/\d+\+(-?\d+)\+(-?\d+)", line
+        )
+        if not match:
+            continue
+        flags, name, width, height, x, y = match.groups()
+        monitors.append({
+            "name": name,
+            "primary": "*" in flags,
+            "x": int(x),
+            "y": int(y),
+            "width": int(width),
+            "height": int(height),
+        })
+    return monitors
+
+
+def _move_focused_window_to_primary() -> bool:
+    """Send GNOME's move-to-monitor keystroke toward the primary screen.
+
+    Only a two-monitor desk is handled: with more, the direction that lands on
+    the primary is no longer unambiguous, and moving the wrong window is worse
+    than leaving it where the browser put it.
+    """
+    layout = _monitor_layout()
+    if len(layout) != 2:
+        return False
+    primary = next((m for m in layout if m["primary"]), None)
+    if primary is None:
+        return False
+    panel = next((m for m in layout if not m["primary"]), None)
+    if panel is None:
+        return False
+
+    if primary["y"] < panel["y"]:
+        direction = "up"
+    elif primary["y"] > panel["y"]:
+        direction = "down"
+    elif primary["x"] < panel["x"]:
+        direction = "left"
+    elif primary["x"] > panel["x"]:
+        direction = "right"
+    else:
+        return False
+
+    accelerator = _get_keybinding(f"move-to-monitor-{direction}")
+    if accelerator is None:
+        logger.info(f"open_url: no move-to-monitor-{direction} binding")
+        return False
+    keycodes = _parse_accelerator(accelerator)
+    moved = _send_keys_ydotool(keycodes) or _send_keys_wtype(keycodes)
+    logger.info(f"open_url: move-to-monitor-{direction} via '{accelerator}' -> {moved}")
+    return moved
 
 
 # ── GNOME Shell Extension: activate-window-by-title ────────────────

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useWebSocket } from '../hooks/useWebSocket';
-import type { Notification } from '../types';
+import type { Notification, PayrollChange } from '../types';
 import {
   appOf,
   isPriority,
@@ -15,6 +15,7 @@ import { TrafficScreen } from './components/TrafficScreen';
 import { RoomsScreen } from './components/RoomsScreen';
 import { roomGroupCounts, type RoomGroupCount } from '../utils/rooms';
 import { PayrollScreen } from './components/PayrollScreen';
+import { PayrollDetailScreen } from './components/PayrollDetailScreen';
 import { groupPayroll, unseenGroups, type PayrollGroup } from '../utils/payrollGroups';
 import { ProcessesScreen } from './components/ProcessesScreen';
 import { CalendarScreen } from './components/CalendarScreen';
@@ -70,6 +71,7 @@ export function CockpitApp() {
   const [roomPage, setRoomPage] = useState(0);
   const [trafficPage, setTrafficPage] = useState(0);
   const [payrollPage, setPayrollPage] = useState(0);
+  const [selectedTicket, setSelectedTicket] = useState<string | null>(null);
   const [planPage, setPlanPage] = useState(0);
   const [procPage, setProcPage] = useState(0);
   const [sort, setSort] = useState<ProcessSort>('cpu');
@@ -127,6 +129,8 @@ export function CockpitApp() {
   // One row per ticket: yuvohub and yuvo-web carry the same PRODUCT-####.
   const payrollGroups = useMemo(() => groupPayroll(payrollChanges), [payrollChanges]);
   const payrollCount = useMemo(() => unseenGroups(payrollGroups).length, [payrollGroups]);
+  const selectedGroup =
+    selectedTicket === null ? null : payrollGroups.find((group) => group.key === selectedTicket) ?? null;
   const planCount = useMemo(() => {
     const now = Date.now() / 1000;
     return calendarEvents.filter((event) => event.end > now).length;
@@ -204,17 +208,26 @@ export function CockpitApp() {
     killProcess(pid);
   };
 
-  // Opening a ticket hands its pull requests to the desktop browser and
-  // acknowledges the row: the panel's job is done once the change is being read.
-  const handleOpenPayroll = (group: PayrollGroup) => {
-    openPayroll(group.primary.url);
-    for (const change of group.changes) ackPayroll(change.id);
-    showToast(`Opening #${group.primary.pr_id}`);
+  // A ticket usually spans two repositories, so the row opens the ticket and
+  // the detail screen opens whichever pull request the user picks.
+  const handleSelectTicket = (group: PayrollGroup) => {
+    setSelectedTicket(group.key);
+    setScreen('payroll');
+  };
+
+  const handleOpenPullRequest = (change: PayrollChange) => {
+    openPayroll(change.url);
+    showToast(`Opening ${change.repo.split('/').pop()} #${change.pr_id}`);
   };
 
   const handleAckPayroll = (group: PayrollGroup) => {
     for (const change of group.changes) ackPayroll(change.id);
     showToast(`Acknowledged ${group.ticket ?? 'change'}`);
+  };
+
+  const handleAckPullRequest = (id: number) => {
+    ackPayroll(id);
+    showToast('Acknowledged');
   };
 
   const handleAckAllPayroll = () => {
@@ -225,6 +238,7 @@ export function CockpitApp() {
   const handleSelectScreen = (next: Screen) => {
     setAppFilter(null);
     setMediaOpen(false);
+    if (next !== 'payroll') setSelectedTicket(null);
     setScreen(next);
   };
 
@@ -251,7 +265,7 @@ export function CockpitApp() {
               payrollGroups={payrollGroups}
               onOpenChannel={handleOpenChannel}
               onOpenPayroll={() => setScreen('payroll')}
-              onOpenChange={handleOpenPayroll}
+              onOpenChange={handleSelectTicket}
             />
           )}
 
@@ -293,16 +307,29 @@ export function CockpitApp() {
             <CalendarScreen events={calendarEvents} page={planPage} onPage={setPlanPage} />
           )}
 
-          {screen === 'payroll' && (
-            <PayrollScreen
-              groups={payrollGroups}
-              page={payrollPage}
-              onPage={setPayrollPage}
-              onOpen={handleOpenPayroll}
-              onAck={handleAckPayroll}
-              onAckAll={handleAckAllPayroll}
-            />
-          )}
+          {screen === 'payroll' &&
+            (selectedGroup ? (
+              <PayrollDetailScreen
+                key={selectedGroup.key}
+                group={selectedGroup}
+                onBack={() => setSelectedTicket(null)}
+                onOpen={handleOpenPullRequest}
+                onAck={(group) => {
+                  handleAckPayroll(group);
+                  setSelectedTicket(null);
+                }}
+                onAckOne={handleAckPullRequest}
+              />
+            ) : (
+              <PayrollScreen
+                groups={payrollGroups}
+                page={payrollPage}
+                onPage={setPayrollPage}
+                onSelect={handleSelectTicket}
+                onAck={handleAckPayroll}
+                onAckAll={handleAckAllPayroll}
+              />
+            ))}
 
           {screen === 'processes' && (
             <ProcessesScreen

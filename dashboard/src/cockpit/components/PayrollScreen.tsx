@@ -8,7 +8,7 @@ interface Props {
   groups: PayrollGroup[];
   page: number;
   onPage: (page: number) => void;
-  onOpen: (group: PayrollGroup) => void;
+  onSelect: (group: PayrollGroup) => void;
   onAck: (group: PayrollGroup) => void;
   onAckAll: () => void;
 }
@@ -20,7 +20,7 @@ const PER_PAGE = 4;
  * open in, newest and unacknowledged first. A row leaves the top half only when
  * the user acknowledges it, so a change cannot scroll away unseen.
  */
-export function PayrollScreen({ groups, page, onPage, onOpen, onAck, onAckAll }: Props) {
+export function PayrollScreen({ groups, page, onPage, onSelect, onAck, onAckAll }: Props) {
   const unseen = groups.filter((group) => !group.seen);
   const slice = pageSlice(groups, page, PER_PAGE);
 
@@ -65,8 +65,8 @@ export function PayrollScreen({ groups, page, onPage, onOpen, onAck, onAckAll }:
                 <button
                   type="button"
                   class="row__main"
-                  onClick={() => onOpen(group)}
-                  aria-label={`Open ${group.ticket ?? group.title} across ${group.changes.length} pull request${group.changes.length === 1 ? '' : 's'}`}
+                  onClick={() => onSelect(group)}
+                  aria-label={`${group.ticket ?? group.title}, ${group.changes.length} pull request${group.changes.length === 1 ? '' : 's'}`}
                 >
                   <span class="pay__ticket">{group.ticket ?? '—'}</span>
 
