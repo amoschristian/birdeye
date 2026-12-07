@@ -661,6 +661,21 @@ class Database:
         except sqlite3.Error as e:
             logger.error(f"record_payroll_check failed: {e}")
 
+    def delete_payroll_check(self, repo: str, pr_id: int) -> bool:
+        """Forget a verdict, so the next poll judges the pull request again."""
+        if not self._usable:
+            return False
+        try:
+            conn = self._connect()
+            cur = conn.execute(
+                "DELETE FROM payroll_checks WHERE repo=? AND pr_id=?", (repo, pr_id)
+            )
+            conn.commit()
+            return cur.rowcount > 0
+        except sqlite3.Error as e:
+            logger.error(f"delete_payroll_check failed: {e}")
+            return False
+
     def get_payroll_check(self, repo: str, pr_id: int) -> sqlite3.Row | None:
         if not self._usable:
             return None

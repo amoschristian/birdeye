@@ -289,6 +289,10 @@ the ones that touch payroll.
   marked and acknowledged in the same pass (they need no decision any more, but
   stay as history with a MERGED chip), declined ones are dropped. Neither ever
   adds a row. The endpoint caps `pagelen` at 50.
+- **Drafts are excluded.** A draft pull request is not going in yet, so it adds
+  no row, and one that turns draft loses its row and its cached verdict — when
+  it is published again the same commit is judged afresh rather than skipped as
+  already seen.
 - Judged twice over, cheapest first: changed paths from the **diffstat** endpoint
   (never the diff) matched against `pathPatterns`, then title/description/branch
   against `keywords`. Pull requests the rules miss go to Jev (`typesafe/jev`,

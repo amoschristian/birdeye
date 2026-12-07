@@ -262,7 +262,10 @@ class PayrollTracker:
                 for pr in pull_requests:
                     pr["_repo"] = repo.name
                     if pr.get("state") == "OPEN":
-                        if await self._inspect(client, repo, pr, rules):
+                        if pr.get("draft"):
+                            if self._drop_draft(repo, pr):
+                                changed += 1
+                        elif await self._inspect(client, repo, pr, rules):
                             changed += 1
                     elif await self._close(repo, pr):
                         changed += 1
@@ -272,6 +275,17 @@ class PayrollTracker:
             await broadcast_payroll_changes()
             logger.info(f"Payroll tracker updated {changed} row(s)")
         return changed
+
+    def _drop_draft(self, repo, pr: dict) -> bool:
+        """A draft is not going in yet, so it does not belong on the board.
+
+        The cached verdict goes with the row: when the draft is published the
+        same commit must be judged again, or it would never come back.
+        """
+        if not db.delete_payroll_change(repo.name, pr["id"]):
+            return False
+        db.delete_payroll_check(repo.name, pr["id"])
+        return True
 
     async def _close(self, repo, pr: dict) -> bool:
         """Apply a tracked pull request's exit from the open list."""
@@ -297,7 +311,7 @@ class PayrollTracker:
             "sort": "-updated_on",
             "pagelen": 50,  # the endpoint rejects anything above this
             "fields": (
-                "values.id,values.title,values.description.raw,values.state,"
+                "values.id,values.title,values.description.raw,values.state,values.draft,"
                 "values.updated_on,values.author.display_name,"
                 "values.source.branch.name,values.source.commit.hash,"
                 "values.destination.branch.name,values.links.html.href,next"
