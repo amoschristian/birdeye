@@ -339,7 +339,15 @@ async def ws_dashboard(websocket: WebSocket):
                 # arbitrary string can launch more than a browser.
                 url = str(data.get("url") or "")
                 if url.startswith("https://bitbucket.org/"):
-                    await asyncio.to_thread(wm.open_url, url)
+                    # The title is what the window manager is told to focus, so
+                    # it has to be the row's own title, looked up here rather
+                    # than trusted from the client.
+                    title = next(
+                        (change.title for change in db.get_payroll_changes(200)
+                         if change.url == url),
+                        None,
+                    )
+                    await asyncio.to_thread(wm.open_url, url, title)
 
             elif action == "focus":
                 app_id = data.get("appId", "")

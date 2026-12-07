@@ -157,14 +157,19 @@ def _run(args: list[str], timeout: int = 3) -> bool:
         return False
 
 
-def open_url(url: str) -> bool:
-    """Open a URL in the desktop browser, on the primary monitor.
+def open_url(url: str, title_hint: str | None = None) -> bool:
+    """Open a URL in a new browser window on the primary monitor.
 
     xdg-open reuses whichever browser window was used last, and on this desk
     that is the dashboard's own window on the seven-inch panel — the page would
-    open behind the dashboard. A new window plus one move-to-monitor keystroke
-    puts it on the main screen; when the window already opened there the move
-    is a no-op, because the primary monitor has no neighbour in that direction.
+    open behind the dashboard. A new window that is then focused and moved to
+    the primary screen is what the user asked for.
+
+    The move is a keystroke aimed at the *focused* window, and a window opened
+    by a background service does not always win focus — without `title_hint` it
+    would drag the dashboard onto the primary monitor instead. So the move only
+    happens after the extension has confirmed it activated the page we opened;
+    if that never matches, the window stays where the browser put it.
     """
     browser = _default_browser()
     if browser:
@@ -176,10 +181,38 @@ def open_url(url: str) -> bool:
     if not opened:
         return False
 
-    # The window has to exist and hold focus before a keystroke can move it.
-    time.sleep(1.5)
+    if not title_hint:
+        return True
+    if not _focus_page_window(title_hint):
+        logger.info("open_url: opened window not found by title, leaving it in place")
+        return True
+    time.sleep(0.2)
     _move_focused_window_to_primary()
     return True
+
+
+def _focus_page_window(title_hint: str) -> bool:
+    """Focus the window showing the page we just opened, once it has loaded.
+
+    The title only becomes matchable after the page renders, which takes a
+    couple of seconds on a cold tab, so this polls. The ticket key is the
+    fallback: Bitbucket titles are the pull request title, but its punctuation
+    is not always the one we stored.
+    """
+    ticket = re.search(r"[A-Z][A-Z0-9]{1,9}-\d+", title_hint)
+    candidates = [title_hint[:40].strip()]
+    if ticket:
+        candidates.append(ticket.group(0))
+    for _ in range(24):
+        for candidate in candidates:
+            if not candidate:
+                continue
+            if (_gnome_activate("activateByPrefix", candidate)
+                    or _gnome_activate("activateBySubstring", candidate)):
+                logger.info(f"open_url: focused page window by '{candidate}'")
+                return True
+        time.sleep(0.25)
+    return False
 
 
 def _default_browser() -> str | None:

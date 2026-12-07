@@ -317,6 +317,14 @@ the ones that touch payroll.
   it follows the desk layout; when the window already opened on the primary the
   move is a no-op, because the primary has no neighbour in that direction. Only
   a two-monitor desk is moved; with more, the window is left where it opens.
+- The keystroke hits whatever window is **focused**, and a window launched by a
+  background service does not reliably win focus. So the move is gated on
+  `activate-window-by-title`: `wm._focus_page_window` polls for the new window by
+  the pull request title (falling back to its ticket key, because Bitbucket's
+  punctuation is not always the one stored) and only then sends the keystroke.
+  Without that gate the keystroke moved the *dashboard* onto the primary monitor
+  instead of the pull request. If the title never matches, the window stays where
+  the browser put it — a wrong move is worse than no move.
 - Only pull requests are watched, not pipeline builds: an open PR against
   `release` is the cheapest signal that a payroll change is on its way in.
 
