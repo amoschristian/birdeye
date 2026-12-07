@@ -257,6 +257,8 @@ export interface PayrollChange {
   pr_id: number;
   title: string;
   author: string;
+  /** OPEN, or MERGED once the pull request shipped (and was auto-acknowledged). */
+  state: string;
   source_branch: string;
   destination_branch: string;
   url: string;

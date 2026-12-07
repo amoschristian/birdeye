@@ -1,5 +1,5 @@
 import type { PayrollGroup } from '../../utils/payrollGroups';
-import { groupReason, repoName } from '../../utils/payrollGroups';
+import { closedState, groupReason, repoName } from '../../utils/payrollGroups';
 import { formatRelativeTime } from '../../utils/time';
 import { pageSlice } from '../helpers';
 import { Pager } from './Pager';
@@ -96,6 +96,14 @@ export function PayrollScreen({ groups, page, onPage, refreshing, onRefresh, onS
                           {repoName(change.repo)} <b>#{change.pr_id}</b>
                         </span>
                       ))}
+                      {group.changes.map((change) => {
+                        const closed = closedState(change);
+                        return closed ? (
+                          <span class="pay__chip pay__chip--closed" key={change.id + '-state'}>
+                            {closed}
+                          </span>
+                        ) : null;
+                      })}
                       {reason && <span class="pay__chip pay__chip--model">{reason}</span>}
                       <span class="pay__chip pay__chip--quiet">{files} files</span>
                     </span>

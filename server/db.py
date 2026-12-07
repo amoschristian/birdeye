@@ -689,6 +689,28 @@ class Database:
             logger.error(f"delete_payroll_change failed: {e}")
             return False
 
+    def close_payroll_change(self, repo: str, pr_id: int, state: str) -> bool:
+        """The pull request left the open list: record its final state.
+
+        It is acknowledged in the same breath — a merged change needs no
+        decision any more — but the row stays as history so a payroll change
+        that shipped while nobody was looking is still visible.
+        """
+        if not self._usable:
+            return False
+        try:
+            conn = self._connect()
+            cur = conn.execute(
+                "UPDATE payroll_changes SET state=?, seen=1 "
+                "WHERE repo=? AND pr_id=? AND (state<>? OR seen=0)",
+                (state, repo, pr_id, state),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+        except sqlite3.Error as e:
+            logger.error(f"close_payroll_change failed: {e}")
+            return False
+
     def ack_all_payroll_changes(self) -> int:
         if not self._usable:
             return 0

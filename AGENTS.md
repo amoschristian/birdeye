@@ -283,9 +283,12 @@ the ones that touch payroll.
     `common/models`/`helpers`, so a directory pattern would miss most changes.
 - Token: `BITBUCKET_TOKEN`, else `ACCESS_TOKEN=` in `~/.ssh/bitbucket_token.token`
   — the same access token git uses. No token, no tracker; it logs once and stays off.
-- **Open** pull requests only, filtered in the `q` query because `state=` is
-  ignored whenever `q` is present. The endpoint caps `pagelen` at 50. A merged
-  change stops being polled; its row stays on the board until acknowledged.
+- New rows come from **open** pull requests only. The `q` query also lists
+  `MERGED` and `DECLINED` ones, because `state=` is ignored whenever `q` is
+  present and those are how a tracked row learns it shipped: merged rows are
+  marked and acknowledged in the same pass (they need no decision any more, but
+  stay as history with a MERGED chip), declined ones are dropped. Neither ever
+  adds a row. The endpoint caps `pagelen` at 50.
 - Judged twice over, cheapest first: changed paths from the **diffstat** endpoint
   (never the diff) matched against `pathPatterns`, then title/description/branch
   against `keywords`. Pull requests the rules miss go to Jev (`typesafe/jev`,

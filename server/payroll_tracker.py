@@ -261,7 +261,10 @@ class PayrollTracker:
                 pull_requests = await self._list_pull_requests(client, repo.name, rules.lookbackDays)
                 for pr in pull_requests:
                     pr["_repo"] = repo.name
-                    if await self._inspect(client, repo, pr, rules):
+                    if pr.get("state") == "OPEN":
+                        if await self._inspect(client, repo, pr, rules):
+                            changed += 1
+                    elif await self._close(repo, pr):
                         changed += 1
 
         if changed:
@@ -270,14 +273,27 @@ class PayrollTracker:
             logger.info(f"Payroll tracker updated {changed} row(s)")
         return changed
 
+    async def _close(self, repo, pr: dict) -> bool:
+        """Apply a tracked pull request's exit from the open list."""
+        if db.get_payroll_change(repo.name, pr["id"]) is None:
+            return False
+        state = pr.get("state") or ""
+        if state == "DECLINED":
+            return db.delete_payroll_change(repo.name, pr["id"])
+        return db.close_payroll_change(repo.name, pr["id"], state)
+
     async def _list_pull_requests(self, client: httpx.AsyncClient, repo: str,
                                   lookback_days: int) -> list[dict]:
         since = (date.today() - timedelta(days=lookback_days)).isoformat()
         url = f"{API_ROOT}/repositories/{repo}/pullrequests"
-        # `state=` is ignored whenever `q` is present, so the state goes in the
-        # query itself. Open only: a merged pull request is already shipped.
+        # `state=` is ignored whenever `q` is present, so the states go in the
+        # query itself. Merged and declined ones are listed only so a tracked
+        # row can be closed; they never add a row of their own.
         params = {
-            "q": f'updated_on>={since} AND state="OPEN"',
+            "q": (
+                f'updated_on>={since} AND '
+                '(state="OPEN" OR state="MERGED" OR state="DECLINED")'
+            ),
             "sort": "-updated_on",
             "pagelen": 50,  # the endpoint rejects anything above this
             "fields": (
@@ -374,6 +390,7 @@ def payload(change) -> dict:
         "pr_id": change.pr_id,
         "title": change.title,
         "author": change.author,
+        "state": change.state,
         "source_branch": change.source_branch,
         "destination_branch": change.destination_branch,
         "url": change.url,

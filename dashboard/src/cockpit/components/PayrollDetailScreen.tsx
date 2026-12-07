@@ -1,5 +1,5 @@
 import type { PayrollChange } from '../../types';
-import { repoName, type PayrollGroup } from '../../utils/payrollGroups';
+import { closedState, repoName, type PayrollGroup } from '../../utils/payrollGroups';
 import { formatRelativeTime } from '../../utils/time';
 
 interface Props {
@@ -61,6 +61,9 @@ export function PayrollDetailScreen({ group, onBack, onOpen, onAck, onAckOne }: 
                 </span>
                 <span class="pay__chips">
                   <span class="pay__chip">{change.file_count} files</span>
+                  {closedState(change) && (
+                    <span class="pay__chip pay__chip--closed">{closedState(change)}</span>
+                  )}
                   {change.reason === 'jev' && change.jev_payroll !== null && (
                     <span class="pay__chip pay__chip--model">
                       model {change.jev_payroll.toFixed(2)}
