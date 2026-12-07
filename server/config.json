@@ -1,10 +1,23 @@
 {
   "payrollTracker": {
     "enabled": true,
-    "repos": ["theomarshal/yuvohub"],
+    "repos": [
+      {
+        "name": "theomarshal/yuvohub",
+        "pathPatterns": ["apps/payroll/", "payitem", "pay_item"]
+      },
+      {
+        "name": "theomarshal/yuvo-web",
+        "pathPatterns": ["payroll", "payslip", "payitem"]
+      },
+      {
+        "name": "theomarshal/hreasily-yii",
+        "pathPatterns": ["payroll", "payslip", "payitem", "pay_item"]
+      }
+    ],
     "intervalSeconds": 300,
     "lookbackDays": 7,
-    "pathPatterns": ["apps/payroll/", "/payroll/", "payitem", "pay_item"],
+    "pathPatterns": ["payroll", "payitem", "pay_item"],
     "keywords": ["payroll", "pay item", "payitem", "payslip", "perquisite", "remuneration", "statutory"],
     "jev": true,
     "jevThreshold": 0.6

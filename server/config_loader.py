@@ -29,14 +29,24 @@ class AppConfig:
 
 
 @dataclass
+class TrackedRepo:
+    """One watched repository and the paths that mean payroll in it."""
+
+    name: str  # "workspace/repo"
+    pathPatterns: list[str] = field(default_factory=list)  # substring match on changed paths
+
+
+@dataclass
 class PayrollTrackerConfig:
     """What the payroll tracker polls, and what it counts as payroll."""
 
     enabled: bool = False
-    repos: list[str] = field(default_factory=list)  # ["workspace/repo"]
+    repos: list[TrackedRepo] = field(default_factory=list)
     intervalSeconds: int = 300
     lookbackDays: int = 14
-    pathPatterns: list[str] = field(default_factory=list)  # substring match on changed paths
+    # Defaults for a repository that does not declare its own path patterns:
+    # the three repos keep payroll in different places.
+    pathPatterns: list[str] = field(default_factory=list)
     keywords: list[str] = field(default_factory=list)  # substring match on title/description/branch
     jev: bool = True  # ask Jev about PRs the rules did not match
     jevThreshold: float = 0.6
@@ -59,20 +69,30 @@ class Config:
             return
 
         tracker = raw.get("payrollTracker")
-        self.payroll_tracker = (
-            PayrollTrackerConfig(
+        self.payroll_tracker = None
+        if isinstance(tracker, dict):
+            default_paths = tracker.get("pathPatterns", [])
+            self.payroll_tracker = PayrollTrackerConfig(
                 enabled=tracker.get("enabled", False),
-                repos=tracker.get("repos", []),
+                repos=[
+                    TrackedRepo(
+                        name=entry if isinstance(entry, str) else entry.get("name", ""),
+                        pathPatterns=(
+                            default_paths
+                            if isinstance(entry, str)
+                            else entry.get("pathPatterns", default_paths)
+                        ),
+                    )
+                    for entry in tracker.get("repos", [])
+                    if (entry if isinstance(entry, str) else entry.get("name"))
+                ],
                 intervalSeconds=int(tracker.get("intervalSeconds", 300)),
                 lookbackDays=int(tracker.get("lookbackDays", 14)),
-                pathPatterns=tracker.get("pathPatterns", []),
+                pathPatterns=default_paths,
                 keywords=tracker.get("keywords", []),
                 jev=tracker.get("jev", True),
                 jevThreshold=float(tracker.get("jevThreshold", 0.6)),
             )
-            if isinstance(tracker, dict)
-            else None
-        )
 
         apps_raw = raw.get("apps", {})
         for app_id, app_data in apps_raw.items():

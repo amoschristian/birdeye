@@ -1,4 +1,4 @@
-import type { AppConfig, Notification, PayrollChange } from '../types';
+import type { AppConfig, Notification } from '../types';
 import { parseGroupKey } from '../utils/groupKey';
 
 export type GroupFilter = 'all' | 'work' | 'personal';
@@ -80,33 +80,4 @@ export function pageSlice<T>(items: T[], page: number, perPage = 4) {
     pages,
     items: items.slice(current * perPage, current * perPage + perPage),
   };
-}
-
-const PAYROLL_REASON: Record<string, string> = {
-  path: 'files',
-  summary: 'summary',
-  jev: 'model',
-};
-
-/**
- * Why the tracker put this row on the board, in one short line:
- * "4 payroll files", "summary: payroll, payitem", or "model 0.81".
- */
-export function payrollReason(change: PayrollChange): string {
-  if (change.reason === 'path') {
-    const count = change.matched_paths.length;
-    return `${count} payroll file${count === 1 ? '' : 's'}`;
-  }
-  if (change.reason === 'summary') {
-    return `summary: ${change.matched_terms.slice(0, 2).join(', ')}`;
-  }
-  if (change.reason === 'jev' && change.jev_payroll !== null) {
-    return `model ${change.jev_payroll.toFixed(2)}`;
-  }
-  return PAYROLL_REASON[change.reason] ?? 'matched';
-}
-
-/** PRs the user has not acknowledged yet — what the dock badge counts. */
-export function unseenPayroll(changes: PayrollChange[]): PayrollChange[] {
-  return changes.filter((change) => !change.seen);
 }

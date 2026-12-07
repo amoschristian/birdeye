@@ -1,24 +1,24 @@
-import type { AppConfig, Notification, PayrollChange } from '../../types';
+import type { AppConfig, Notification } from '../../types';
 import { buildAppInboxes } from '../../utils/appInbox';
 import { appBrandColor } from '../../utils/appVisuals';
 import { messageText, notificationLabel, notificationSender } from '../../utils/conversations';
 import { formatRelativeTime } from '../../utils/time';
-import { payrollReason, unseenPayroll } from '../helpers';
+import { repoName, unseenGroups, type PayrollGroup } from '../../utils/payrollGroups';
 import { ChannelIcon } from './ChannelIcon';
 
 interface Props {
   apps: AppConfig[];
   notifications: Notification[];
-  payrollChanges: PayrollChange[];
+  payrollGroups: PayrollGroup[];
   onOpenChannel: (appId: string) => void;
   onOpenPayroll: () => void;
-  onOpenChange: (change: PayrollChange) => void;
+  onOpenChange: (group: PayrollGroup) => void;
 }
 
 export function HomeScreen({
   apps,
   notifications,
-  payrollChanges,
+  payrollGroups,
   onOpenChannel,
   onOpenPayroll,
   onOpenChange,
@@ -28,9 +28,9 @@ export function HomeScreen({
     apps.filter((app) => app.id !== 'calendar')
   );
 
-  // Unacknowledged changes first: they are the ones the panel exists for.
-  const unseen = unseenPayroll(payrollChanges);
-  const latest = unseen.length > 0 ? unseen : payrollChanges;
+  // Unacknowledged tickets first: they are the ones the panel exists for.
+  const unseen = unseenGroups(payrollGroups);
+  const latest = unseen.length > 0 ? unseen : payrollGroups;
   const recent = latest.slice(0, 4);
 
   return (
@@ -126,16 +126,20 @@ export function HomeScreen({
             {recent.length === 0 ? (
               <div class="empty">No payroll changes</div>
             ) : (
-              recent.map((change) => (
-                <div class="aside__row" key={change.id}>
+              recent.map((group) => (
+                <div class="aside__row" key={group.key}>
                   <button
                     type="button"
                     class="aside__main"
-                    onClick={() => onOpenChange(change)}
+                    onClick={() => onOpenChange(group)}
                   >
-                    <span class="aside__text">{change.title}</span>
-                    <span class="pay__meta">
-                      <b>#{change.pr_id}</b> {change.author} · {payrollReason(change)}
+                    <span class="aside__text">{group.title}</span>
+                    <span class="pay__chips">
+                      {group.changes.map((change) => (
+                        <span class="pay__chip" key={change.id}>
+                          {repoName(change.repo)} <b>#{change.pr_id}</b>
+                        </span>
+                      ))}
                     </span>
                   </button>
                 </div>

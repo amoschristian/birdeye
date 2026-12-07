@@ -944,10 +944,10 @@
 
   /* ── Payroll rows ─────────────────────────────────────────── */
 
-  /* Two columns instead of the traffic row's five: the title with its
-     metadata line, and how long ago the pull request last moved. */
+  /* Three columns instead of the traffic row's five: the ticket key, the title
+     with its repository chips, and how long ago the ticket last moved. */
   .row--payroll .row__main {
-    grid-template-columns: minmax(0, 1fr) 64px;
+    grid-template-columns: 116px minmax(0, 1fr) 56px;
     gap: 14px;
   }
 
@@ -956,10 +956,21 @@
     cursor: default;
   }
 
+  .pay__ticket {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-family: var(--mono);
+    font-size: 14px;
+    letter-spacing: 0.04em;
+    color: var(--amber);
+  }
+
+  .row.is-read .pay__ticket { color: var(--faint); }
+
   .pay__body {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 5px;
     min-width: 0;
   }
 
@@ -969,25 +980,48 @@
     -webkit-box-orient: vertical;
     overflow: hidden;
     font-size: 16px;
-    line-height: 1.25;
+    line-height: 1.22;
     color: var(--ink);
   }
 
   .row.is-read .pay__title { color: var(--dim); }
 
-  .pay__meta {
+  .pay__chips {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-family: var(--mono);
-    font-size: 13px;
-    letter-spacing: 0.04em;
-    color: var(--cyan);
   }
 
-  .pay__meta b {
+  .pay__chip {
+    flex: none;
+    padding: 2px 7px;
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.04em;
+    color: var(--cyan);
+    background: color-mix(in srgb, var(--cyan) 10%, transparent);
+    border: 1px solid color-mix(in srgb, var(--cyan) 30%, transparent);
+    border-radius: 3px;
+    white-space: nowrap;
+  }
+
+  .pay__chip b {
     font-weight: 400;
+    color: var(--ink);
+  }
+
+  .pay__chip--model {
+    color: var(--amber);
+    background: color-mix(in srgb, var(--amber) 10%, transparent);
+    border-color: color-mix(in srgb, var(--amber) 32%, transparent);
+  }
+
+  .pay__chip--quiet {
     color: var(--faint);
+    background: transparent;
+    border-color: var(--edge);
   }
 
   /* ── Processes ────────────────────────────────────────────── */

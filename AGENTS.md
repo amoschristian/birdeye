@@ -265,9 +265,21 @@ The dashboard's payroll board exists so no payroll change ships unnoticed, from
 anyone. `server/payroll_tracker.py` polls Bitbucket for pull requests and keeps
 the ones that touch payroll.
 
-- Config lives under `payrollTracker` in `server/config.json`: `repos`
-  (`["workspace/repo"]`), `intervalSeconds` (300), `lookbackDays` (7),
-  `pathPatterns`, `keywords`, `jev`, `jevThreshold`.
+- Config lives under `payrollTracker` in `server/config.json`: `repos`,
+  `intervalSeconds` (300), `lookbackDays` (7), `pathPatterns`, `keywords`,
+  `jev`, `jevThreshold`.
+- `repos` is a list of `{name, pathPatterns}` — payroll lives in a different
+  place in each repository, so each declares its own paths (a bare
+  `"workspace/repo"` string falls back to the top-level `pathPatterns`):
+  - `theomarshal/yuvohub` — `apps/payroll/`, `payitem`, `pay_item`. Pay logic in
+    `apps/timesheet/` is left to Jev; adding it would flood the board with
+    attendance work.
+  - `theomarshal/yuvo-web` — `payroll`, `payslip`, `payitem`. The bare token is
+    needed: `src/modules/Payroll/…` and `src/externalServices/payroll.service.js`
+    both matter, and only one of them has a `/payroll/` segment.
+  - `theomarshal/hreasily-yii` — `payroll`, `payslip`, `payitem`. 458 of its
+    payroll-named files live under `console/migrations/` and
+    `common/models`/`helpers`, so a directory pattern would miss most changes.
 - Token: `BITBUCKET_TOKEN`, else `ACCESS_TOKEN=` in `~/.ssh/bitbucket_token.token`
   — the same access token git uses. No token, no tracker; it logs once and stays off.
 - **Open** pull requests only, filtered in the `q` query because `state=` is
@@ -284,11 +296,17 @@ the ones that touch payroll.
 - Rows land in `payroll_changes` with the evidence that matched (`matched_paths`,
   `matched_terms`, `reason`, `jev_payroll`) and stay until acknowledged, so an
   open change cannot scroll away. Acknowledged rows are pruned after 30 days.
-- `payrollTracker.repos` watches one repository today (`theomarshal/yuvohub`);
-  add `workspace/repo` entries to widen it. Each repo is one list call per poll.
-- The board is the dock's **Payroll** screen (4 per page, `Ack all` in the header);
-  the Home aside shows the newest four. Tapping a row opens the PR in the desktop
-  browser and acknowledges it; the check button acknowledges without opening.
+- Three repositories are watched, one list call each per poll (14 + 6 + 4 open
+  pull requests at the time of writing, ~21 s cold, 0.7 s warm).
+- The board is grouped **by ticket**, not by pull request: yuvohub and yuvo-web
+  usually carry the same `PRODUCT-####`, so one row shows every repository that
+  ticket is open in as chips (`yuvohub #12000`, `yuvo-web #5435`). Grouping is
+  client-side in `utils/payrollGroups.ts`; the ticket key comes from the title,
+  else the source branch, else `repo#pr`. Acknowledging acknowledges the group.
+- The board is the dock's **Payroll** screen (4 tickets per page, `Ack all` in
+  the header); the Home aside shows the newest four. Tapping a row opens the
+  group's primary PR (backend first) in the desktop browser and acknowledges it;
+  the check button acknowledges without opening.
 - Only pull requests are watched, not pipeline builds: an open PR against
   `release` is the cheapest signal that a payroll change is on its way in.
 

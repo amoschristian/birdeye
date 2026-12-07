@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useWebSocket } from '../hooks/useWebSocket';
-import type { Notification, PayrollChange } from '../types';
+import type { Notification } from '../types';
 import {
   appOf,
   isPriority,
   sortByAttention,
-  unseenPayroll,
   unreadInConversation,
   type GroupFilter,
   type ProcessSort,
@@ -16,6 +15,7 @@ import { TrafficScreen } from './components/TrafficScreen';
 import { RoomsScreen } from './components/RoomsScreen';
 import { roomGroupCounts, type RoomGroupCount } from '../utils/rooms';
 import { PayrollScreen } from './components/PayrollScreen';
+import { groupPayroll, unseenGroups, type PayrollGroup } from '../utils/payrollGroups';
 import { ProcessesScreen } from './components/ProcessesScreen';
 import { CalendarScreen } from './components/CalendarScreen';
 import { StatusBar, type Condition } from './components/StatusBar';
@@ -124,7 +124,9 @@ export function CockpitApp() {
   // The Rooms screen owns these groups exclusively: no other screen renders them.
   const rooms = useMemo(() => roomGroupCounts(unread, apps), [unread, apps]);
   const roomCount = rooms.reduce((total, room) => total + room.count, 0);
-  const payrollCount = useMemo(() => unseenPayroll(payrollChanges).length, [payrollChanges]);
+  // One row per ticket: yuvohub and yuvo-web carry the same PRODUCT-####.
+  const payrollGroups = useMemo(() => groupPayroll(payrollChanges), [payrollChanges]);
+  const payrollCount = useMemo(() => unseenGroups(payrollGroups).length, [payrollGroups]);
   const planCount = useMemo(() => {
     const now = Date.now() / 1000;
     return calendarEvents.filter((event) => event.end > now).length;
@@ -202,17 +204,17 @@ export function CockpitApp() {
     killProcess(pid);
   };
 
-  // Opening a pull request hands it to the desktop browser and acknowledges
-  // the row: the panel's job is done once the change is being read.
-  const handleOpenPayroll = (change: PayrollChange) => {
-    openPayroll(change.url);
-    ackPayroll(change.id);
-    showToast(`Opening #${change.pr_id}`);
+  // Opening a ticket hands its pull requests to the desktop browser and
+  // acknowledges the row: the panel's job is done once the change is being read.
+  const handleOpenPayroll = (group: PayrollGroup) => {
+    openPayroll(group.primary.url);
+    for (const change of group.changes) ackPayroll(change.id);
+    showToast(`Opening #${group.primary.pr_id}`);
   };
 
-  const handleAckPayroll = (id: number) => {
-    ackPayroll(id);
-    showToast('Acknowledged');
+  const handleAckPayroll = (group: PayrollGroup) => {
+    for (const change of group.changes) ackPayroll(change.id);
+    showToast(`Acknowledged ${group.ticket ?? 'change'}`);
   };
 
   const handleAckAllPayroll = () => {
@@ -246,7 +248,7 @@ export function CockpitApp() {
             <HomeScreen
               apps={apps}
               notifications={notifications}
-              payrollChanges={payrollChanges}
+              payrollGroups={payrollGroups}
               onOpenChannel={handleOpenChannel}
               onOpenPayroll={() => setScreen('payroll')}
               onOpenChange={handleOpenPayroll}
@@ -293,7 +295,7 @@ export function CockpitApp() {
 
           {screen === 'payroll' && (
             <PayrollScreen
-              changes={payrollChanges}
+              groups={payrollGroups}
               page={payrollPage}
               onPage={setPayrollPage}
               onOpen={handleOpenPayroll}

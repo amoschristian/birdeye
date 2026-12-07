@@ -8,7 +8,7 @@ Everything else (deploy noise, unrelated features) stays out of it.
 
 Two ways a pull request is judged payroll, cheapest first:
 
-  rules  the changed file paths against `payrollTracker.pathPatterns`, and
+  rules  the changed file paths against the repository's `pathPatterns`, and
          the title, description and source branch against its `keywords`.
          Paths come from the diffstat endpoint, so the diff itself is never
          downloaded.
@@ -100,7 +100,7 @@ def _normalise(value: str) -> str:
     return " ".join((value or "").lower().split())
 
 
-def judge(pr: dict, paths: list[str], rules) -> Verdict:
+def judge(pr: dict, paths: list[str], rules, path_patterns: list[str]) -> Verdict:
     """Apply the configured rules. No network, no model."""
     title = pr.get("title") or ""
     branch = (pr.get("source") or {}).get("branch", {}).get("name") or ""
@@ -111,7 +111,7 @@ def judge(pr: dict, paths: list[str], rules) -> Verdict:
     matched_paths = [
         path
         for path in paths
-        if any(_normalise(pattern) in _normalise(path) for pattern in rules.pathPatterns)
+        if any(_normalise(pattern) in _normalise(path) for pattern in path_patterns)
     ]
 
     if matched_paths:
@@ -216,7 +216,7 @@ class PayrollTracker:
             return
         self._task = asyncio.create_task(self._run())
         logger.info(
-            f"Payroll tracker watching {', '.join(rules.repos)} "
+            f"Payroll tracker watching {', '.join(r.name for r in rules.repos)} "
             f"every {rules.intervalSeconds}s"
         )
 
@@ -251,8 +251,9 @@ class PayrollTracker:
             headers=headers, timeout=HTTP_TIMEOUT_SECONDS, follow_redirects=True
         ) as client:
             for repo in rules.repos:
-                for pr in await self._list_pull_requests(client, repo, rules.lookbackDays):
-                    pr["_repo"] = repo
+                pull_requests = await self._list_pull_requests(client, repo.name, rules.lookbackDays)
+                for pr in pull_requests:
+                    pr["_repo"] = repo.name
                     if await self._inspect(client, repo, pr, rules):
                         changed += 1
 
@@ -310,17 +311,17 @@ class PayrollTracker:
             url, params = next_url, None
         return paths
 
-    async def _inspect(self, client: httpx.AsyncClient, repo: str, pr: dict, rules) -> bool:
+    async def _inspect(self, client: httpx.AsyncClient, repo, pr: dict, rules) -> bool:
         """Judge one pull request and store it when it is payroll."""
         commit = ((pr.get("source") or {}).get("commit") or {}).get("hash") or ""
-        checked = db.get_payroll_check(repo, pr["id"])
+        checked = db.get_payroll_check(repo.name, pr["id"])
         if checked is not None and commit and checked["source_commit"] == commit:
             # This exact code has already been judged. Nothing to re-read and
             # nothing to ask, whichever way it went.
             return False
 
-        paths = await self._changed_paths(client, repo, pr["id"])
-        verdict = judge(pr, paths, rules)
+        paths = await self._changed_paths(client, repo.name, pr["id"])
+        verdict = judge(pr, paths, rules, repo.pathPatterns)
 
         # Recorded whether the model says yes or no: the rejected probabilities
         # are what would justify moving jevThreshold, and they cost the call anyway.
@@ -331,16 +332,16 @@ class PayrollTracker:
                 verdict = Verdict(payroll=True, reason="jev", jev_payroll=probability)
 
         db.record_payroll_check(
-            repo=repo, pr_id=pr["id"], source_commit=commit,
+            repo=repo.name, pr_id=pr["id"], source_commit=commit,
             payroll=verdict.payroll, jev_payroll=probability,
         )
         if not verdict.payroll:
             # A force-push can take payroll files back out of a PR that was on
             # the board. The row goes with them.
-            return db.delete_payroll_change(repo, pr["id"])
+            return db.delete_payroll_change(repo.name, pr["id"])
 
         return db.upsert_payroll_change(
-            repo=repo,
+            repo=repo.name,
             pr_id=pr["id"],
             title=pr.get("title") or "",
             author=((pr.get("author") or {}).get("display_name")) or "",
