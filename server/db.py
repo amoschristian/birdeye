@@ -541,13 +541,19 @@ class Database:
         )
 
     def get_payroll_changes(self, limit: int = 100) -> list[PayrollChange]:
-        """Unacknowledged first, newest first within each half."""
+        """The open board: unacknowledged first, newest first within each half.
+
+        Rows that shipped are kept — they are the record of what went in — but
+        they are not the board: a merged pull request is no longer something to
+        look at, and it is pruned after 30 days.
+        """
         if not self._usable:
             return []
         try:
             conn = self._connect()
             rows = conn.execute(
-                "SELECT * FROM payroll_changes ORDER BY seen ASC, updated_on DESC LIMIT ?",
+                "SELECT * FROM payroll_changes WHERE state='OPEN' "
+                "ORDER BY seen ASC, updated_on DESC LIMIT ?",
                 (limit,),
             ).fetchall()
             return [self._row_to_payroll_change(row) for row in rows]

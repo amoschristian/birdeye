@@ -404,7 +404,6 @@ def payload(change) -> dict:
         "pr_id": change.pr_id,
         "title": change.title,
         "author": change.author,
-        "state": change.state,
         "source_branch": change.source_branch,
         "destination_branch": change.destination_branch,
         "url": change.url,

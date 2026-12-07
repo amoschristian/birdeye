@@ -77,14 +77,6 @@ export function unseenGroups(groups: PayrollGroup[]): PayrollGroup[] {
   return groups.filter((group) => !group.seen);
 }
 
-/**
- * Rows are added open, so anything else means the pull request was merged (or
- * dropped) since it entered the board.
- */
-export function closedState(change: PayrollChange): string | null {
-  return change.state && change.state !== 'OPEN' ? change.state : null;
-}
-
 /** Why the row is on the board, for the cases the rules did not decide. */
 export function groupReason(group: PayrollGroup): string | null {
   const modelled = group.changes.find((change) => change.reason === 'jev' && change.jev_payroll !== null);

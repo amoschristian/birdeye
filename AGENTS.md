@@ -286,9 +286,12 @@ the ones that touch payroll.
 - New rows come from **open** pull requests only. The `q` query also lists
   `MERGED` and `DECLINED` ones, because `state=` is ignored whenever `q` is
   present and those are how a tracked row learns it shipped: merged rows are
-  marked and acknowledged in the same pass (they need no decision any more, but
-  stay as history with a MERGED chip), declined ones are dropped. Neither ever
-  adds a row. The endpoint caps `pagelen` at 50.
+  marked and acknowledged in the same pass, declined ones are dropped. Neither
+  ever adds a row. The endpoint caps `pagelen` at 50.
+- The **board is open work only**. `get_payroll_changes` filters to
+  `state='OPEN'`, so a merged pull request leaves the board the moment the poll
+  sees it. The row is kept in `payroll_changes` as the record of what shipped
+  and pruned after 30 days — it is simply not something to look at any more.
 - **Drafts are excluded.** A draft pull request is not going in yet, so it adds
   no row, and one that turns draft loses its row and its cached verdict — when
   it is published again the same commit is judged afresh rather than skipped as

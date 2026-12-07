@@ -1037,12 +1037,6 @@
     border-color: color-mix(in srgb, var(--amber) 32%, transparent);
   }
 
-  .pay__chip--closed {
-    color: var(--ok);
-    background: color-mix(in srgb, var(--ok) 10%, transparent);
-    border-color: color-mix(in srgb, var(--ok) 34%, transparent);
-  }
-
   .pay__chip--quiet {
     color: var(--faint);
     background: transparent;
