@@ -96,9 +96,7 @@ export type ServerMessage =
   | ServerMonitorMessage
   | ServerSpotifyMessage
   | ServerCalendarMessage
-  | ServerTodosMessage
-  | ServerTodoAckMessage
-  | ServerTodoReminderMessage
+  | ServerPayrollChangesMessage
   | ServerProcessAckMessage;
 
 export interface ClientFocusAction {
@@ -134,7 +132,7 @@ export interface ServerWorkspaceAckMessage {
   success: boolean;
 }
 
-export type ClientMessage = ClientFocusAction | ClientMarkReadAction | ClientNotificationDeleteAction | ClientClearReadAction | ClientMarkAllReadAction | ClientSwitchWorkspaceAction | ClientSpotifyAction | ClientTodoAddAction | ClientTodoToggleAction | ClientTodoEditAction | ClientTodoDeleteAction | ClientTodoPriorityAction | ClientTodoDateAction | ClientTodoReorderAction | ClientTodoStatusAction | ClientTodoNotesAction | ClientTodoScheduleAction | ClientTodoReminderAction | ClientTodoAttachContextAction | ClientSubtaskAddAction | ClientSubtaskToggleAction | ClientSubtaskEditAction | ClientSubtaskDeleteAction | ClientSubtaskReorderAction | ClientKillProcessAction;
+export type ClientMessage = ClientFocusAction | ClientMarkReadAction | ClientNotificationDeleteAction | ClientClearReadAction | ClientMarkAllReadAction | ClientSwitchWorkspaceAction | ClientSpotifyAction | ClientPayrollAckAction | ClientPayrollAckAllAction | ClientPayrollOpenAction | ClientKillProcessAction;
 
 // ── Monitor types ─────────────────────────────────────────────────
 
@@ -246,174 +244,46 @@ export interface ServerCalendarMessage {
   events: CalendarEvent[];
 }
 
-// ── Todo types ───────────────────────────────────────────────────
+// ── Payroll changes ───────────────────────────────────────────────
 
-export type TodoStatus = 'inbox' | 'active' | 'waiting' | 'completed' | 'archived';
-
-export interface SubtaskItem {
+/**
+ * One pull request the server decided is payroll, with the evidence it
+ * matched on so the panel can say why the row is there.
+ */
+export interface PayrollChange {
   id: number;
-  todo_id: number;
-  text: string;
-  completed: boolean;
-  order_index: number;
+  repo: string;
+  pr_id: number;
+  title: string;
+  author: string;
+  source_branch: string;
+  destination_branch: string;
+  url: string;
+  updated_on: string; // ISO timestamp, sortable
+  file_count: number;
+  matched_paths: string[];
+  matched_terms: string[];
+  reason: 'path' | 'summary' | 'jev' | '';
+  jev_payroll: number | null;
+  seen: boolean;
   created_at: number;
 }
 
-export interface TodoItem {
+export interface ServerPayrollChangesMessage {
+  type: 'payroll_changes';
+  changes: PayrollChange[];
+}
+
+export interface ClientPayrollAckAction {
+  action: 'payroll_ack';
   id: number;
-  text: string;
-  completed: boolean;
-  order_index: number;
-  created_at: number;
-  due_date: string | null;
-  priority: 'high' | 'medium' | 'low';
-  status: TodoStatus;
-  notes: string;
-  scheduled_date: string | null;
-  scheduled_time: string | null;
-  reminder_at: number | null;
-  last_reminded_at: number | null;
-  source_app: string | null;
-  source_sender: string | null;
-  source_url: string | null;
-  source_notification_id: number | null;
-  archived_at: number | null;
-  subtasks?: SubtaskItem[];
 }
 
-export interface ServerTodosMessage {
-  type: 'todos';
-  todos: TodoItem[];
+export interface ClientPayrollAckAllAction {
+  action: 'payroll_ack_all';
 }
 
-export interface ServerTodoAckMessage {
-  type: 'todo_ack';
-  requestId?: string;
-  action: string;
-  id?: number | null;
-  success: boolean;
-  error?: string;
-}
-
-export interface ServerTodoReminderMessage {
-  type: 'todo_reminder';
-  todo: TodoItem;
-}
-
-export interface ClientTodoAddAction {
-  action: 'todo_add';
-  text: string;
-  requestId?: string;
-}
-
-export interface ClientTodoToggleAction {
-  action: 'todo_toggle';
-  id: number;
-  requestId?: string;
-}
-
-export interface ClientTodoEditAction {
-  action: 'todo_edit';
-  id: number;
-  text: string;
-  requestId?: string;
-}
-
-export interface ClientTodoDeleteAction {
-  action: 'todo_delete';
-  id: number;
-  requestId?: string;
-}
-
-export interface ClientTodoPriorityAction {
-  action: 'todo_priority';
-  id: number;
-  priority: 'high' | 'medium' | 'low';
-  requestId?: string;
-}
-
-export interface ClientTodoDateAction {
-  action: 'todo_date';
-  id: number;
-  due_date: string | null;
-  requestId?: string;
-}
-
-export interface ClientTodoReorderAction {
-  action: 'todo_reorder';
-  id: number;
-  order_index: number;
-  requestId?: string;
-}
-
-export interface ClientTodoStatusAction {
-  action: 'todo_status';
-  id: number;
-  status: TodoStatus;
-  requestId?: string;
-}
-
-export interface ClientTodoNotesAction {
-  action: 'todo_notes';
-  id: number;
-  notes: string;
-  requestId?: string;
-}
-
-export interface ClientTodoScheduleAction {
-  action: 'todo_schedule';
-  id: number;
-  scheduled_date: string | null;
-  scheduled_time: string | null;
-  requestId?: string;
-}
-
-export interface ClientTodoReminderAction {
-  action: 'todo_reminder';
-  id: number;
-  reminder_at: number | null;
-  requestId?: string;
-}
-
-export interface ClientTodoAttachContextAction {
-  action: 'todo_attach_context';
-  id: number;
-  source_app?: string | null;
-  source_sender?: string | null;
-  source_url?: string | null;
-  source_notification_id?: number | null;
-  requestId?: string;
-}
-
-export interface ClientSubtaskAddAction {
-  action: 'subtask_add';
-  todo_id: number;
-  text: string;
-  requestId?: string;
-}
-
-export interface ClientSubtaskToggleAction {
-  action: 'subtask_toggle';
-  id: number;
-  requestId?: string;
-}
-
-export interface ClientSubtaskEditAction {
-  action: 'subtask_edit';
-  id: number;
-  text: string;
-  requestId?: string;
-}
-
-export interface ClientSubtaskDeleteAction {
-  action: 'subtask_delete';
-  id: number;
-  requestId?: string;
-}
-
-export interface ClientSubtaskReorderAction {
-  action: 'subtask_reorder';
-  id: number;
-  order_index: number;
-  requestId?: string;
+export interface ClientPayrollOpenAction {
+  action: 'payroll_open';
+  url: string;
 }

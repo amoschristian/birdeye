@@ -156,6 +156,16 @@ def _run(args: list[str], timeout: int = 3) -> bool:
         return False
 
 
+def open_url(url: str) -> bool:
+    """Hand a URL to the desktop's default browser.
+
+    xdg-open returns once the browser has accepted the request, so a second
+    of timeout is not enough on a cold start; 10s covers it without holding
+    the event loop (callers run this in a thread).
+    """
+    return _run(["xdg-open", url], timeout=10)
+
+
 # ── GNOME Shell Extension: activate-window-by-title ────────────────
 
 

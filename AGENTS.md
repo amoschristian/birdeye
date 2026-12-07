@@ -14,7 +14,7 @@ Chrome Extension MV3 ──WebSocket──► FastAPI ◄──WebSocket── P
      │                              psutil monitor (2s poll)
      │                              Spotify MPRIS listener
      │                              Calendar D-Bus listener
-     │                              Todo SQLite persistence
+     │                              Payroll PR tracker (Bitbucket API)
      │                              serves dashboard/dist/
 ```
 
@@ -75,7 +75,7 @@ There are **no tests, no linter, no CI**. Verification is manual.
 - **Tailwind v4** — uses `@tailwindcss/vite` plugin. No `tailwind.config.js` needed.
 - **Chrome MV3 service worker** — `importScripts()` paths are relative to `background.js`, not the extension root. `chrome.alarms` is used for keepalive (survives worker termination); `setInterval` is dead after worker kill.
 - **D-Bus threading** — `dbus-python` signal handlers run in a GLib thread, bridge to asyncio via `queue.Queue` → `asyncio.Queue`.
-- **State** — Tab states are in-memory only (server restart loses them). Notifications and todos are persisted in SQLite (7-day retention).
+- **State** — Tab states are in-memory only (server restart loses them). Notifications (7-day retention) and tracked payroll pull requests (until acknowledged) are persisted in SQLite.
 
 ## File structure
 
@@ -98,12 +98,13 @@ server/
 ├── wm.py                  # focus_browser() + focus_window_by_class()
 ├── config.json            # app registry with type/icon/windowClass fields
 ├── config_loader.py       # AppConfig dataclass + Config loader
-├── db.py                  # SQLite persistence (notifications + todos tables, 7-day cleanup)
+├── db.py                  # SQLite persistence (notifications, decisions, payroll_changes, payroll_checks)
 ├── dbus_listener.py       # D-Bus notification listener thread (filters browsers)
 ├── monitor.py             # SystemMonitor — psutil CPU/RAM/Disk/Network polling (2s)
 ├── spotify.py             # SpotifyListener — MPRIS D-Bus track info + controls
 ├── cal_listener.py        # CalendarListener — D-Bus calendar event listener
 ├── notif_banner.py        # GNOME gsettings banner suppress/restore
+├── payroll_tracker.py     # Bitbucket PR poller + payroll classifier
 └── requirements.txt       # fastapi, uvicorn, websockets, dbus-python, psutil
 
 dashboard/
@@ -112,10 +113,10 @@ dashboard/
 │   └── sounds/            # place default.mp3 here
 ├── src/
 │   ├── App.tsx            # main layout: status bar, channel sidebar, telemetry feed, DO FIRST panel, bottom bar
-│   ├── types.ts           # TabState, AppConfig, Notification, MonitorData, SpotifyState, CalendarEvent, TodoItem
+│   ├── types.ts           # TabState, AppConfig, Notification, MonitorData, SpotifyState, CalendarEvent, PayrollChange
 │   ├── style.css          # marquee animation, custom scrollbar
 │   ├── hooks/
-│   │   ├── useWebSocket.ts  # state/apps/notifications/todos/monitor/spotify/calendar + actions
+│   │   ├── useWebSocket.ts  # state/apps/notifications/payroll/monitor/spotify/calendar + actions
 │   │   └── useSound.ts      # notification chime player
 │   ├── utils/
 │   │   └── groupKey.ts      # notification grouping by app + sender
@@ -129,7 +130,7 @@ dashboard/
 │       ├── ConnectionStatus.tsx # solid indicator + ONLINE/NO SIGNAL label
 │       ├── NotificationCard.tsx # swipeable notification row with focus feedback
 │       ├── NotificationGroup.tsx # grouped notifications with expand/collapse
-│       └── TodoPage.tsx         # 2×2 Eisenhower matrix with drag-and-drop
+│       └── (cockpit screens live in src/cockpit/components/)
 ├── vite.config.ts         # proxies /ws and /api to localhost:9732
 └── package.json           # preact, vite, tailwindcss v4, sortablejs, lucide-preact
 
@@ -154,12 +155,12 @@ Calendar is hidden from the channel sidebar — upcoming events appear in the ca
 
 ```
 ┌──────────────────────────────────────────────────────┐
-│ 14:22  SUN 27 JUL  ● ONLINE   HOME/TODOS   WORKSP   │ 56px status bar
+│ 14:22  SUN 27 JUL  ● ONLINE  HOME/PAYROLL  WORKSP   │ 56px status bar
 ├────────┬─────────────────────────────┬──────────────┤
-│ CHAN-  │ ACTIVE/ALL  READ ALL/CLEAR  │ ● DO FIRST   │
+│ CHAN-  │ ACTIVE/ALL  READ ALL/CLEAR  │ ● PAYROLL    │
 │ NELS   │─────────────────────────────│              │
-│ 88px   │ Notifications (full height) │ ☐ Fix login  │ 224px
-│        │                             │ ☐ Deploy     │
+│ 88px   │ Notifications (full height) │ #12000 Team… │ 224px
+│        │                             │ #11995 MY…   │
 │ [ALL]  │ DISCORD — general     2m    │              │
 │ [DISC] │   Alice: "check this"       │              │
 │ [GCht] │                             │              │
@@ -207,13 +208,9 @@ Dashboard→Server:
 - `{action:'clear_read'}` — delete all read notifications
 - `{action:'spotify', command:'play_pause'|'next'|'previous'}` — control Spotify
 - `{action:'switch_workspace', workspace}` — switch to numbered workspace
-- `{action:'todo_add', text}` — add todo with natural language parsing
-- `{action:'todo_toggle', id}` — toggle completion
-- `{action:'todo_edit', id, text}` — edit todo text
-- `{action:'todo_delete', id}` — delete todo
-- `{action:'todo_priority', id, priority}` — set priority (high/medium/low)
-- `{action:'todo_date', id, due_date}` — set due date
-- `{action:'todo_reorder', id, order_index}` — reorder todo
+- `{action:'payroll_ack', id}` — acknowledge one tracked payroll change
+- `{action:'payroll_ack_all'}` — acknowledge every unacknowledged change
+- `{action:'payroll_open', url}` — open a pull request in the desktop browser (bitbucket.org URLs only)
 
 Server→Dashboard:
 - `{type:'state', tabs, notifications, apps}` — full snapshot on connect
@@ -223,7 +220,7 @@ Server→Dashboard:
 - `{type:'monitor', cpu, ram, disk, net, ts}` — system resources (every 2s)
 - `{type:'spotify', available, playing, title, artist, album, artUrl, duration, position}` — Spotify state
 - `{type:'calendar', events}` — upcoming calendar events
-- `{type:'todos', todos}` — todo list
+- `{type:'payroll_changes', changes}` — tracked payroll pull requests
 - `{type:'workspace_ack', workspace, success}` — workspace switch result
 
 ## D-Bus notification flow
@@ -262,15 +259,38 @@ Dashboard shows a persistent 56px bottom strip with album art, track info, progr
 - Dashboard shows events in a conditional 24px marquee ticker strip below the status bar
 - Now-playing and imminent events are pinned with amber/green status
 
-## Todos
+## Payroll changes tracker
 
-Todo items are persisted in SQLite with support for:
-- Natural language parsing (priority tags, date recognition)
-- Eisenhower matrix (2×2: Do First / Schedule / Decide / Eliminate)
-- Drag-and-drop between quadrants (SortableJS)
-- Priority cycling (H/M/L glyph)
-- Due dates with quick-set picker (today/tomorrow/next week/custom)
-- The "DO FIRST" quadrant (urgent + important) surfaces in the Home view's right panel
+The dashboard's payroll board exists so no payroll change ships unnoticed, from
+anyone. `server/payroll_tracker.py` polls Bitbucket for pull requests and keeps
+the ones that touch payroll.
+
+- Config lives under `payrollTracker` in `server/config.json`: `repos`
+  (`["workspace/repo"]`), `intervalSeconds` (300), `lookbackDays` (7),
+  `pathPatterns`, `keywords`, `jev`, `jevThreshold`.
+- Token: `BITBUCKET_TOKEN`, else `ACCESS_TOKEN=` in `~/.ssh/bitbucket_token.token`
+  — the same access token git uses. No token, no tracker; it logs once and stays off.
+- **Open** pull requests only, filtered in the `q` query because `state=` is
+  ignored whenever `q` is present. The endpoint caps `pagelen` at 50. A merged
+  change stops being polled; its row stays on the board until acknowledged.
+- Judged twice over, cheapest first: changed paths from the **diffstat** endpoint
+  (never the diff) matched against `pathPatterns`, then title/description/branch
+  against `keywords`. Pull requests the rules miss go to Jev (`typesafe/jev`,
+  one `noul` question) — that is what catches payroll living outside
+  `apps/payroll/`, such as a pay-related field on a shared employee model.
+- Every verdict is recorded in `payroll_checks` keyed by repo + PR + source
+  commit, so a rejected PR is not diffed and re-asked on every poll. A new
+  commit re-opens the question; if the files no longer match, the row is dropped.
+- Rows land in `payroll_changes` with the evidence that matched (`matched_paths`,
+  `matched_terms`, `reason`, `jev_payroll`) and stay until acknowledged, so an
+  open change cannot scroll away. Acknowledged rows are pruned after 30 days.
+- `payrollTracker.repos` watches one repository today (`theomarshal/yuvohub`);
+  add `workspace/repo` entries to widen it. Each repo is one list call per poll.
+- The board is the dock's **Payroll** screen (4 per page, `Ack all` in the header);
+  the Home aside shows the newest four. Tapping a row opens the PR in the desktop
+  browser and acknowledges it; the check button acknowledges without opening.
+- Only pull requests are watched, not pipeline builds: an open PR against
+  `release` is the cheapest signal that a payroll change is on its way in.
 
 ## Attention ranking (Jev)
 

@@ -2,13 +2,13 @@ import type { SpotifyState } from '../../types';
 import { Marquee } from './Marquee';
 import { SpotifyArt } from './SpotifyArt';
 
-export type Screen = 'home' | 'traffic' | 'rooms' | 'plan' | 'tasks' | 'processes';
+export type Screen = 'home' | 'traffic' | 'rooms' | 'plan' | 'payroll' | 'processes';
 
 interface Props {
   screen: Screen;
   onSelect: (screen: Screen) => void;
   planCount: number;
-  taskCount: number;
+  payrollCount: number;
   hasRooms: boolean;
   roomCount: number;
   muted: boolean;
@@ -22,7 +22,7 @@ export function Dock({
   screen,
   onSelect,
   planCount,
-  taskCount,
+  payrollCount,
   hasRooms,
   roomCount,
   muted,
@@ -85,15 +85,19 @@ export function Dock({
 
       <button
         type="button"
-        class={'dock__btn ' + (screen === 'tasks' ? 'is-active' : '')}
-        onClick={() => onSelect('tasks')}
+        class={'dock__btn ' + (screen === 'payroll' ? 'is-active' : '')}
+        onClick={() => onSelect('payroll')}
       >
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polyline points="9 11 12 14 22 4" />
-          <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+          <circle cx="6" cy="6" r="2.5" />
+          <circle cx="6" cy="18" r="2.5" />
+          <circle cx="18" cy="12" r="2.5" />
+          <path d="M6 8.5v7" />
+          <path d="M8.5 6h4a3 3 0 0 1 3 3v.5" />
+          <path d="M8.5 18h4a3 3 0 0 0 3-3v-.5" />
         </svg>
         <span class="dock__label">
-          Tasks {taskCount > 0 && <span class="dock__count">{taskCount}</span>}
+          Payroll {payrollCount > 0 && <span class="dock__count">{payrollCount}</span>}
         </span>
       </button>
 

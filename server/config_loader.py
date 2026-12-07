@@ -28,10 +28,25 @@ class AppConfig:
     enabled: bool = True
 
 
+@dataclass
+class PayrollTrackerConfig:
+    """What the payroll tracker polls, and what it counts as payroll."""
+
+    enabled: bool = False
+    repos: list[str] = field(default_factory=list)  # ["workspace/repo"]
+    intervalSeconds: int = 300
+    lookbackDays: int = 14
+    pathPatterns: list[str] = field(default_factory=list)  # substring match on changed paths
+    keywords: list[str] = field(default_factory=list)  # substring match on title/description/branch
+    jev: bool = True  # ask Jev about PRs the rules did not match
+    jevThreshold: float = 0.6
+
+
 class Config:
     def __init__(self, path: str | Path = CONFIG_PATH):
         self._path = str(path)
         self.apps: dict[str, AppConfig] = {}
+        self.payroll_tracker: PayrollTrackerConfig | None = None
 
     def load(self):
         try:
@@ -40,7 +55,24 @@ class Config:
         except (FileNotFoundError, json.JSONDecodeError) as e:
             logger.warning(f"Cannot load config: {e}. Using empty config.")
             self.apps = {}
+            self.payroll_tracker = None
             return
+
+        tracker = raw.get("payrollTracker")
+        self.payroll_tracker = (
+            PayrollTrackerConfig(
+                enabled=tracker.get("enabled", False),
+                repos=tracker.get("repos", []),
+                intervalSeconds=int(tracker.get("intervalSeconds", 300)),
+                lookbackDays=int(tracker.get("lookbackDays", 14)),
+                pathPatterns=tracker.get("pathPatterns", []),
+                keywords=tracker.get("keywords", []),
+                jev=tracker.get("jev", True),
+                jevThreshold=float(tracker.get("jevThreshold", 0.6)),
+            )
+            if isinstance(tracker, dict)
+            else None
+        )
 
         apps_raw = raw.get("apps", {})
         for app_id, app_data in apps_raw.items():

@@ -1,4 +1,14 @@
 {
+  "payrollTracker": {
+    "enabled": true,
+    "repos": ["theomarshal/yuvohub"],
+    "intervalSeconds": 300,
+    "lookbackDays": 7,
+    "pathPatterns": ["apps/payroll/", "/payroll/", "payitem", "pay_item"],
+    "keywords": ["payroll", "pay item", "payitem", "payslip", "perquisite", "remuneration", "statutory"],
+    "jev": true,
+    "jevThreshold": 0.6
+  },
   "apps": {
     "calendar": {
       "name": "Calendar",

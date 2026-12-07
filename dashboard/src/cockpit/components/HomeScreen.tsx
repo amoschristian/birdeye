@@ -1,40 +1,37 @@
-import type { AppConfig, Notification, TodoItem } from '../../types';
+import type { AppConfig, Notification, PayrollChange } from '../../types';
 import { buildAppInboxes } from '../../utils/appInbox';
 import { appBrandColor } from '../../utils/appVisuals';
 import { messageText, notificationLabel, notificationSender } from '../../utils/conversations';
 import { formatRelativeTime } from '../../utils/time';
-import { dueLabel, openTasks, todayKey } from '../helpers';
+import { payrollReason, unseenPayroll } from '../helpers';
 import { ChannelIcon } from './ChannelIcon';
 
 interface Props {
   apps: AppConfig[];
   notifications: Notification[];
-  todos: TodoItem[];
+  payrollChanges: PayrollChange[];
   onOpenChannel: (appId: string) => void;
-  onToggleTodo: (id: number) => void;
-  onOpenTask: (todo: TodoItem) => void;
-  onOpenTasks: () => void;
+  onOpenPayroll: () => void;
+  onOpenChange: (change: PayrollChange) => void;
 }
 
 export function HomeScreen({
   apps,
   notifications,
-  todos,
+  payrollChanges,
   onOpenChannel,
-  onToggleTodo,
-  onOpenTask,
-  onOpenTasks,
+  onOpenPayroll,
+  onOpenChange,
 }: Props) {
   const channels = buildAppInboxes(
     notifications,
     apps.filter((app) => app.id !== 'calendar')
   );
 
-  const today = todayKey();
-  const dueNow = openTasks(todos).filter((todo) => {
-    const date = todo.due_date || todo.scheduled_date;
-    return date !== null && date <= today;
-  });
+  // Unacknowledged changes first: they are the ones the panel exists for.
+  const unseen = unseenPayroll(payrollChanges);
+  const latest = unseen.length > 0 ? unseen : payrollChanges;
+  const recent = latest.slice(0, 4);
 
   return (
     <section class="screen" aria-label="Home">
@@ -44,12 +41,12 @@ export function HomeScreen({
             const app = apps.find((candidate) => candidate.id === inbox.appId);
             if (!app) return null;
 
-            const latest = inbox.unread[0] ?? null;
+            const latestMessage = inbox.unread[0] ?? null;
             // Room traffic is not this card's business — it lives in the Inbox.
             const quiet = inbox.unreadCount === 0;
             const important = inbox.importantCount > 0;
-            const sender = latest ? notificationSender(latest) : '';
-            const room = latest ? notificationLabel(latest) : '';
+            const sender = latestMessage ? notificationSender(latestMessage) : '';
+            const room = latestMessage ? notificationLabel(latestMessage) : '';
             const where = sender && sender !== room ? `${sender} / ${room}` : room;
             const brand = appBrandColor(app.id);
 
@@ -79,7 +76,7 @@ export function HomeScreen({
                   </span>
                   <span class="channel__name">{app.name}</span>
                   <span class="channel__time">
-                    {latest ? formatRelativeTime(latest.created_at) : '—'}
+                    {latestMessage ? formatRelativeTime(latestMessage.created_at) : '—'}
                   </span>
                 </span>
 
@@ -91,10 +88,10 @@ export function HomeScreen({
 
                   <span class="channel__preview">
                     <span class="channel__where">
-                      {latest ? where || app.name : 'No messages'}
+                      {latestMessage ? where || app.name : 'No messages'}
                     </span>
                     <span class="channel__msg">
-                      {latest ? messageText(latest) : 'All quiet'}
+                      {latestMessage ? messageText(latestMessage) : 'All quiet'}
                     </span>
                   </span>
                 </span>
@@ -114,46 +111,35 @@ export function HomeScreen({
           })}
         </div>
 
-        <aside class="today" aria-label="Today">
-          <header class="today__head">
-            <span class="today__lamp" />
-            <span class="today__title">Today</span>
-            <span class="today__count">{dueNow.length}</span>
+        <aside class="aside" aria-label="Payroll changes">
+          <header class="aside__head">
+            <span class="aside__lamp" />
+            <span class="aside__title">Payroll</span>
+            <span class="aside__count">{unseen.length}</span>
             <span class="spacer" />
-            <button type="button" class="today__all" onClick={onOpenTasks}>
-              All tasks ›
+            <button type="button" class="aside__all" onClick={onOpenPayroll}>
+              All changes ›
             </button>
           </header>
 
-          <div class="today__list">
-            {dueNow.length === 0 ? (
-              <div class="empty">Nothing due today</div>
+          <div class="aside__list">
+            {recent.length === 0 ? (
+              <div class="empty">No payroll changes</div>
             ) : (
-              dueNow.map((todo) => {
-                const due = dueLabel(todo);
-
-                return (
-                  <div class="today__row" key={todo.id}>
-                    <button
-                      type="button"
-                      class="today__check"
-                      aria-label={`Complete ${todo.text}`}
-                      onClick={() => onToggleTodo(todo.id)}
-                    >
-                      <span class="today__box" />
-                    </button>
-
-                    <button
-                      type="button"
-                      class="today__main"
-                      onClick={() => onOpenTask(todo)}
-                    >
-                      <span class="today__text">{todo.text}</span>
-                      <span class={'task__due ' + due.tone}>{due.text}</span>
-                    </button>
-                  </div>
-                );
-              })
+              recent.map((change) => (
+                <div class="aside__row" key={change.id}>
+                  <button
+                    type="button"
+                    class="aside__main"
+                    onClick={() => onOpenChange(change)}
+                  >
+                    <span class="aside__text">{change.title}</span>
+                    <span class="pay__meta">
+                      <b>#{change.pr_id}</b> {change.author} · {payrollReason(change)}
+                    </span>
+                  </button>
+                </div>
+              ))
             )}
           </div>
         </aside>

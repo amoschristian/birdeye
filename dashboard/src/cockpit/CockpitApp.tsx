@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useWebSocket } from '../hooks/useWebSocket';
-import type { Notification } from '../types';
+import type { Notification, PayrollChange } from '../types';
 import {
   appOf,
   isPriority,
   sortByAttention,
-  taskAttentionCount,
-  todayKey,
+  unseenPayroll,
   unreadInConversation,
   type GroupFilter,
   type ProcessSort,
@@ -16,14 +15,11 @@ import { HomeScreen } from './components/HomeScreen';
 import { TrafficScreen } from './components/TrafficScreen';
 import { RoomsScreen } from './components/RoomsScreen';
 import { roomGroupCounts, type RoomGroupCount } from '../utils/rooms';
-import { TasksScreen } from './components/TasksScreen';
+import { PayrollScreen } from './components/PayrollScreen';
 import { ProcessesScreen } from './components/ProcessesScreen';
 import { CalendarScreen } from './components/CalendarScreen';
-import { TaskDetailScreen } from './components/TaskDetailScreen';
 import { StatusBar, type Condition } from './components/StatusBar';
 import { MediaDrawer } from './components/MediaDrawer';
-import { Composer } from './components/Composer';
-import { TimePicker } from './components/TimePicker';
 import { Toast } from './components/Toast';
 
 const KILL_ERRORS: Record<string, string> = {
@@ -50,8 +46,7 @@ export function CockpitApp() {
   const {
     apps,
     notifications,
-    todos,
-    todoReminders,
+    payrollChanges,
     monitorData,
     spotifyData,
     calendarEvents,
@@ -61,17 +56,9 @@ export function CockpitApp() {
     markAllRead,
     focusApp,
     goToWorkspace,
-    toggleTodo,
-    addTodo,
-    editTodo,
-    setPriority,
-    setDueDate,
-    setNotes,
-    setSchedule,
-    addSubtask,
-    toggleSubtask,
-    deleteSubtask,
-    deleteTodo,
+    ackPayroll,
+    ackAllPayroll,
+    openPayroll,
     killProcess,
     spotifyCommand,
     processAck,
@@ -82,24 +69,17 @@ export function CockpitApp() {
   const [appFilter, setAppFilter] = useState<string | null>(null);
   const [roomPage, setRoomPage] = useState(0);
   const [trafficPage, setTrafficPage] = useState(0);
-  const [taskPage, setTaskPage] = useState(0);
+  const [payrollPage, setPayrollPage] = useState(0);
   const [planPage, setPlanPage] = useState(0);
   const [procPage, setProcPage] = useState(0);
   const [sort, setSort] = useState<ProcessSort>('cpu');
   const [mediaOpen, setMediaOpen] = useState(false);
   const [armedPid, setArmedPid] = useState<number | null>(null);
   const [killedPids, setKilledPids] = useState<Set<number>>(new Set());
-  const [composerOpen, setComposerOpen] = useState(false);
-  const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
-  const [timePicker, setTimePicker] = useState<{ open: boolean; value: string }>({
-    open: false,
-    value: '',
-  });
   const [toast, setToast] = useState<string | null>(null);
 
   const toastTimer = useRef<number | null>(null);
   const armTimer = useRef<number | null>(null);
-  const seenReminders = useRef<Set<string>>(new Set());
   const scale = useViewportScale();
 
   const showToast = useCallback((message: string) => {
@@ -127,15 +107,6 @@ export function CockpitApp() {
     setArmedPid(null);
   }, [processAck, showToast]);
 
-  useEffect(() => {
-    for (const reminder of todoReminders) {
-      const key = reminder.id + ':' + (reminder.reminder_at ?? 0);
-      if (seenReminders.current.has(key)) continue;
-      seenReminders.current.add(key);
-      showToast('Reminder · ' + reminder.text);
-    }
-  }, [todoReminders, showToast]);
-
   const unread = useMemo(
     () => notifications.filter((notification) => !notification.is_read),
     [notifications]
@@ -153,14 +124,12 @@ export function CockpitApp() {
   // The Rooms screen owns these groups exclusively: no other screen renders them.
   const rooms = useMemo(() => roomGroupCounts(unread, apps), [unread, apps]);
   const roomCount = rooms.reduce((total, room) => total + room.count, 0);
-  const taskAttention = useMemo(() => taskAttentionCount(todos), [todos]);
+  const payrollCount = useMemo(() => unseenPayroll(payrollChanges).length, [payrollChanges]);
   const planCount = useMemo(() => {
     const now = Date.now() / 1000;
     return calendarEvents.filter((event) => event.end > now).length;
   }, [calendarEvents]);
   const processes = monitorData?.processes ?? [];
-  const selectedTask =
-    selectedTaskId === null ? null : todos.find((todo) => todo.id === selectedTaskId) ?? null;
 
   const markConversationRead = (notification: Notification): number => {
     const siblings = unreadInConversation(notifications, notification);
@@ -233,28 +202,25 @@ export function CockpitApp() {
     killProcess(pid);
   };
 
-  const applyTime = (time: string) => {
-    if (!selectedTask) return;
-    const date = selectedTask.due_date || selectedTask.scheduled_date || null;
-
-    if (time) {
-      setSchedule(selectedTask.id, date || todayKey(), time);
-      showToast('Due time updated');
-    } else {
-      setSchedule(selectedTask.id, date, null);
-      showToast('Due time cleared');
-    }
-    setTimePicker({ open: false, value: '' });
+  // Opening a pull request hands it to the desktop browser and acknowledges
+  // the row: the panel's job is done once the change is being read.
+  const handleOpenPayroll = (change: PayrollChange) => {
+    openPayroll(change.url);
+    ackPayroll(change.id);
+    showToast(`Opening #${change.pr_id}`);
   };
 
-  const submitComposer = (text: string) => {
-    addTodo(text);
-    setComposerOpen(false);
-    showToast('Task added');
+  const handleAckPayroll = (id: number) => {
+    ackPayroll(id);
+    showToast('Acknowledged');
+  };
+
+  const handleAckAllPayroll = () => {
+    ackAllPayroll();
+    showToast('All changes acknowledged');
   };
 
   const handleSelectScreen = (next: Screen) => {
-    if (next !== 'tasks' || screen === 'tasks') setSelectedTaskId(null);
     setAppFilter(null);
     setMediaOpen(false);
     setScreen(next);
@@ -280,17 +246,10 @@ export function CockpitApp() {
             <HomeScreen
               apps={apps}
               notifications={notifications}
-              todos={todos}
+              payrollChanges={payrollChanges}
               onOpenChannel={handleOpenChannel}
-              onToggleTodo={toggleTodo}
-              onOpenTask={(todo) => {
-                setSelectedTaskId(todo.id);
-                setScreen('tasks');
-              }}
-              onOpenTasks={() => {
-                setSelectedTaskId(null);
-                setScreen('tasks');
-              }}
+              onOpenPayroll={() => setScreen('payroll')}
+              onOpenChange={handleOpenPayroll}
             />
           )}
 
@@ -332,37 +291,16 @@ export function CockpitApp() {
             <CalendarScreen events={calendarEvents} page={planPage} onPage={setPlanPage} />
           )}
 
-          {screen === 'tasks' &&
-            (selectedTask ? (
-              <TaskDetailScreen
-                key={selectedTask.id}
-                todo={selectedTask}
-                onBack={() => setSelectedTaskId(null)}
-                onText={editTodo}
-                onPriority={setPriority}
-                onDueDate={setDueDate}
-                onNotes={setNotes}
-                onSchedule={setSchedule}
-                onOpenTime={(value) => setTimePicker({ open: true, value })}
-                onAddSubtask={addSubtask}
-                onToggleSubtask={toggleSubtask}
-                onDeleteSubtask={deleteSubtask}
-                onDelete={(id) => {
-                  deleteTodo(id);
-                  setSelectedTaskId(null);
-                  showToast('Task archived');
-                }}
-              />
-            ) : (
-              <TasksScreen
-                todos={todos}
-                page={taskPage}
-                onPage={setTaskPage}
-                onToggle={toggleTodo}
-                onAdd={() => setComposerOpen(true)}
-                onSelect={(todo) => setSelectedTaskId(todo.id)}
-              />
-            ))}
+          {screen === 'payroll' && (
+            <PayrollScreen
+              changes={payrollChanges}
+              page={payrollPage}
+              onPage={setPayrollPage}
+              onOpen={handleOpenPayroll}
+              onAck={handleAckPayroll}
+              onAckAll={handleAckAllPayroll}
+            />
+          )}
 
           {screen === 'processes' && (
             <ProcessesScreen
@@ -392,7 +330,7 @@ export function CockpitApp() {
           screen={screen}
           onSelect={handleSelectScreen}
           planCount={planCount}
-          taskCount={taskAttention}
+          payrollCount={payrollCount}
           hasRooms={rooms.length > 0}
           roomCount={roomCount}
           muted={soundMuted}
@@ -403,19 +341,6 @@ export function CockpitApp() {
         />
 
         <Toast message={toast} />
-
-        <Composer
-          open={composerOpen}
-          onClose={() => setComposerOpen(false)}
-          onSubmit={submitComposer}
-        />
-
-        <TimePicker
-          open={timePicker.open}
-          value={timePicker.value}
-          onClose={() => setTimePicker({ open: false, value: '' })}
-          onSubmit={applyTime}
-        />
       </div>
     </div>
   );

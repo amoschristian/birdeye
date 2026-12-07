@@ -363,7 +363,7 @@
     gap: 10px;
   }
 
-  .today {
+  .aside {
     width: 300px;
     flex: none;
     min-height: 0;
@@ -377,7 +377,7 @@
     overflow: hidden;
   }
 
-  .today__head {
+  .aside__head {
     height: 48px;
     flex: none;
     display: flex;
@@ -387,29 +387,29 @@
     border-bottom: 1px solid var(--edge);
   }
 
-  .today__lamp {
+  .aside__lamp {
     width: 8px;
     height: 8px;
     flex: none;
     border-radius: 50%;
-    background: var(--alert);
+    background: var(--amber);
   }
 
-  .today__title {
+  .aside__title {
     font-size: 14px;
     font-weight: 600;
     letter-spacing: 0.14em;
     text-transform: uppercase;
-    color: var(--alert);
+    color: var(--amber);
   }
 
-  .today__count {
+  .aside__count {
     font-family: var(--mono);
     font-size: 14px;
     color: var(--faint);
   }
 
-  .today__all {
+  .aside__all {
     height: 44px;
     padding: 0 4px;
     background: transparent;
@@ -422,9 +422,9 @@
     cursor: pointer;
   }
 
-  .today__all:hover { color: var(--ink); }
+  .aside__all:hover { color: var(--ink); }
 
-  .today__list {
+  .aside__list {
     flex: 1;
     min-height: 0;
     display: flex;
@@ -433,36 +433,18 @@
     padding: 2px 6px;
   }
 
-  .today__list .empty { flex: 1; }
+  .aside__list .empty { flex: 1; }
 
-  .today__row {
+  .aside__row {
     display: flex;
     align-items: flex-start;
     padding: 7px 2px;
     border-bottom: 1px solid var(--edge);
   }
 
-  .today__row:last-child { border-bottom: 0; }
+  .aside__row:last-child { border-bottom: 0; }
 
-  .today__check {
-    width: 44px;
-    height: 44px;
-    flex: none;
-    display: grid;
-    place-items: center;
-    background: transparent;
-    border: 0;
-    cursor: pointer;
-  }
-
-  .today__box {
-    width: 18px;
-    height: 18px;
-    border: 2px solid var(--edge-hi);
-    border-radius: 3px;
-  }
-
-  .today__main {
+  .aside__main {
     flex: 1;
     min-width: 0;
     display: flex;
@@ -475,7 +457,7 @@
     cursor: pointer;
   }
 
-  .today__text {
+  .aside__text {
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
@@ -960,101 +942,53 @@
     border-color: var(--ok);
   }
 
-  /* ── Tasks ────────────────────────────────────────────────── */
+  /* ── Payroll rows ─────────────────────────────────────────── */
 
-  .task {
-    height: 76px;
-    flex: none;
+  /* Two columns instead of the traffic row's five: the title with its
+     metadata line, and how long ago the pull request last moved. */
+  .row--payroll .row__main {
+    grid-template-columns: minmax(0, 1fr) 64px;
+    gap: 14px;
+  }
+
+  .row--payroll .row__check:disabled {
+    color: var(--faint);
+    cursor: default;
+  }
+
+  .pay__body {
     display: flex;
-    gap: 8px;
-  }
-
-  .task__check {
-    width: 76px;
-    height: 76px;
-    flex: none;
-    display: grid;
-    place-items: center;
-    background: var(--panel);
-    border: 1px solid var(--edge);
-    border-top-color: var(--edge-hi);
-    border-bottom: 3px solid var(--edge-low);
-    border-radius: 4px;
-    cursor: pointer;
-  }
-
-  .task__check:hover { background: var(--panel-hi); }
-  .task__check:active { transform: translateY(3px); filter: brightness(1.1); }
-
-  .task__box {
-    width: 28px;
-    height: 28px;
-    border: 3px solid var(--edge-hi);
-    border-radius: 3px;
-  }
-
-  .task.is-done .task__main { opacity: 0.35; }
-  .task.is-done .task__box { background: var(--ok); border-color: var(--ok); }
-
-  .task__main {
-    flex: 1;
+    flex-direction: column;
+    gap: 4px;
     min-width: 0;
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    padding: 0 20px;
-    background: var(--panel);
-    border: 1px solid var(--edge);
-    border-top-color: var(--edge-hi);
-    border-bottom: 2px solid var(--edge-low);
-    border-left: 4px solid transparent;
-    border-radius: 4px;
-    text-align: left;
-    cursor: pointer;
   }
 
-  .task--high .task__main { border-left-color: var(--alert); }
-  .task--medium .task__main { border-left-color: var(--amber); }
-  .task--low .task__main { border-left-color: var(--edge-hi); }
-
-  .task__main:hover { background: var(--panel-hi); }
-  .task__main:active { transform: translateY(3px); filter: brightness(1.08); }
-
-  .task__text {
-    flex: 1;
-    min-width: 0;
+  .pay__title {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 20px;
+    font-size: 16px;
+    line-height: 1.25;
     color: var(--ink);
   }
 
-  .task__prio {
-    flex: none;
-    width: 54px;
+  .row.is-read .pay__title { color: var(--dim); }
+
+  .pay__meta {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-family: var(--mono);
-    font-size: 14px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    text-align: right;
+    font-size: 13px;
+    letter-spacing: 0.04em;
+    color: var(--cyan);
   }
 
-  .task__prio--high { color: var(--alert); }
-  .task__prio--medium { color: var(--amber); }
-  .task__prio--low { color: var(--faint); }
-
-  .task__due {
-    flex: none;
-    font-family: var(--mono);
-    font-size: 14px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+  .pay__meta b {
+    font-weight: 400;
+    color: var(--faint);
   }
-
-  .task__due--alert { color: var(--alert); }
-  .task__due--warn { color: var(--amber); }
-  .task__due--later { color: var(--faint); }
 
   /* ── Processes ────────────────────────────────────────────── */
 
@@ -1224,50 +1158,6 @@
     color: var(--dim);
   }
 
-  .composer {
-    position: absolute;
-    left: 50%;
-    bottom: 120px;
-    z-index: 20;
-    width: 620px;
-    transform: translateX(-50%);
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding: 18px;
-    background: var(--panel);
-    border: 1px solid var(--edge-hi);
-    border-bottom: 3px solid var(--edge-low);
-    border-radius: 4px;
-  }
-
-  .composer__label {
-    font-size: 14px;
-    font-weight: 600;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: var(--faint);
-  }
-
-  .composer__input {
-    height: 56px;
-    padding: 0 16px;
-    background: var(--hull);
-    border: 1px solid var(--edge);
-    border-radius: 4px;
-    font-size: 20px;
-    color: var(--ink);
-    outline: none;
-  }
-
-  .composer__input:focus { border-color: var(--amber); }
-  .composer__input::placeholder { color: var(--faint); }
-
-  .composer__actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 10px;
-  }
 
   .event {
     height: 76px;
@@ -1335,352 +1225,6 @@
   .event--now .event__status { color: var(--ok); }
   .event--soon .event__status { color: var(--amber); }
 
-  .detail {
-    flex: 1;
-    min-height: 0;
-    display: grid;
-    grid-template-columns: 1.1fr 1fr;
-    gap: 20px;
-  }
-
-  .detail__col {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    min-height: 0;
-  }
-
-  .detail__label {
-    font-size: 14px;
-    font-weight: 600;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--faint);
-    white-space: nowrap;
-  }
-
-  .detail__count { color: var(--amber); }
-
-  .detail__time {
-    font-family: var(--mono);
-    font-size: 16px;
-    letter-spacing: 0;
-    color: var(--amber);
-  }
-
-  .detail__time--none { color: var(--faint); }
-
-  .detail__input {
-    height: 60px;
-    padding: 0 16px;
-    background: var(--hull);
-    border: 1px solid var(--edge);
-    border-radius: 4px;
-    font-size: 20px;
-    color: var(--ink);
-    outline: none;
-  }
-
-  .detail__input:focus,
-  .detail__notes:focus { border-color: var(--amber); }
-
-  .detail__input::placeholder,
-  .detail__notes::placeholder { color: var(--faint); }
-
-  .detail__grid {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    margin-top: 4px;
-  }
-
-  .detail__group {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    min-width: 0;
-  }
-
-  .detail__opts {
-    display: flex;
-    gap: 6px;
-  }
-
-  .detail__opt {
-    flex: 1;
-    height: 58px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0 4px;
-    overflow: hidden;
-    background: var(--panel);
-    border: 1px solid var(--edge);
-    border-top-color: var(--edge-hi);
-    border-bottom: 3px solid var(--edge-low);
-    border-radius: 4px;
-    color: var(--dim);
-    font-family: var(--mono);
-    font-size: 14px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    cursor: pointer;
-  }
-
-  .detail__opt:hover { background: var(--panel-hi); }
-  .detail__opt:active { transform: translateY(2px); }
-
-  .detail__opt.is-active {
-    background: var(--amber);
-    color: #06101a;
-    border-color: var(--amber-hi);
-    border-bottom-color: var(--amber-low);
-  }
-
-  .detail__time-input {
-    width: 128px;
-    height: 58px;
-    flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0 10px;
-    background: var(--hull);
-    border: 1px solid var(--edge);
-    border-bottom: 3px solid var(--edge-low);
-    border-radius: 4px;
-    color: var(--amber);
-    font-family: var(--mono);
-    font-size: 16px;
-    outline: none;
-    cursor: pointer;
-  }
-
-  .detail__time-input:hover { border-color: var(--edge-hi); }
-  .detail__time-input:active { transform: translateY(2px); }
-
-  .timepicker {
-    position: absolute;
-    left: 50%;
-    top: 68px;
-    z-index: 40;
-    width: 520px;
-    transform: translateX(-50%);
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 12px;
-    background: var(--panel);
-    border: 1px solid var(--edge-hi);
-    border-bottom: 3px solid var(--edge-low);
-    border-radius: 4px;
-  }
-
-  .timepicker__head {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    height: 36px;
-  }
-
-  .timepicker__title {
-    font-size: 14px;
-    font-weight: 600;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: var(--ink);
-  }
-
-  .timepicker__hint {
-    font-family: var(--mono);
-    font-size: 13px;
-    color: var(--faint);
-  }
-
-  .timepicker__close {
-    width: 44px;
-    height: 44px;
-    display: grid;
-    place-items: center;
-    background: transparent;
-    border: 1px solid var(--edge);
-    border-radius: 4px;
-    color: var(--dim);
-    font-size: 22px;
-    line-height: 1;
-    cursor: pointer;
-  }
-
-  .timepicker__close:hover { color: var(--ink); }
-
-  .timepicker__display {
-    height: 56px;
-    display: grid;
-    place-items: center;
-    background: var(--hull);
-    border: 1px solid var(--edge);
-    border-radius: 4px;
-    font-family: var(--mono);
-    font-size: 42px;
-    font-weight: 500;
-    letter-spacing: 0.04em;
-    color: var(--amber);
-  }
-
-  .timepicker__display.is-invalid { color: var(--alert); }
-
-  .timepicker__keys {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 6px;
-  }
-
-  .timepicker__key {
-    height: 52px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--panel-hi);
-    border: 1px solid var(--edge);
-    border-top-color: var(--edge-hi);
-    border-bottom: 3px solid var(--edge-low);
-    border-radius: 4px;
-    color: var(--ink);
-    font-family: var(--mono);
-    font-size: 24px;
-    cursor: pointer;
-  }
-
-  .timepicker__key:hover { background: var(--edge); }
-  .timepicker__key:active { transform: translateY(3px); background: var(--hull); }
-
-  .timepicker__actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-  }
-
-  .timepicker__actions .btn { height: 56px; }
-
-  .detail__notes {
-    height: 84px;
-    padding: 10px 16px;
-    background: var(--hull);
-    border: 1px solid var(--edge);
-    border-radius: 4px;
-    color: var(--ink);
-    font-family: var(--sans);
-    font-size: 17px;
-    line-height: 1.4;
-    resize: none;
-    outline: none;
-  }
-
-  .detail__subtasks {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    overflow-y: auto;
-    scrollbar-width: none;
-  }
-
-  .detail__subtasks::-webkit-scrollbar { display: none; }
-
-  .detail__empty {
-    padding: 10px 0;
-    font-size: 14px;
-    color: var(--faint);
-  }
-
-  .subtask {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 46px;
-    flex: none;
-  }
-
-  .subtask__check {
-    width: 46px;
-    height: 46px;
-    flex: none;
-    display: grid;
-    place-items: center;
-    background: transparent;
-    border: 0;
-    cursor: pointer;
-  }
-
-  .subtask__box {
-    width: 20px;
-    height: 20px;
-    border: 2px solid var(--edge-hi);
-    border-radius: 3px;
-  }
-
-  .subtask.is-done .subtask__box {
-    background: var(--ok);
-    border-color: var(--ok);
-  }
-
-  .subtask__text {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 17px;
-    color: var(--ink);
-  }
-
-  .subtask.is-done .subtask__text {
-    color: var(--faint);
-    text-decoration: line-through;
-  }
-
-  .subtask__del {
-    width: 46px;
-    height: 46px;
-    flex: none;
-    display: grid;
-    place-items: center;
-    background: transparent;
-    border: 0;
-    color: var(--faint);
-    font-size: 20px;
-    cursor: pointer;
-  }
-
-  .subtask__del:hover { color: var(--alert); }
-
-  .detail__add {
-    display: flex;
-    gap: 8px;
-    flex: none;
-  }
-
-  .detail__add .detail__input {
-    flex: 1;
-    height: 50px;
-    font-size: 17px;
-  }
-
-  .detail__add .btn { height: 50px; }
-
-  .detail__delete {
-    color: var(--alert);
-    border-color: color-mix(in srgb, var(--alert) 45%, transparent);
-  }
-
-  .detail__delete.is-armed {
-    background: var(--alert);
-    color: #0a0e14;
-    border-color: #ff8a7e;
-  }
 
   /* ── Dock ─────────────────────────────────────────────────── */
 

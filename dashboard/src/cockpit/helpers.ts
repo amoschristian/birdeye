@@ -1,4 +1,4 @@
-import type { AppConfig, CalendarEvent, Notification, TodoItem } from '../types';
+import type { AppConfig, Notification, PayrollChange } from '../types';
 import { parseGroupKey } from '../utils/groupKey';
 
 export type GroupFilter = 'all' | 'work' | 'personal';
@@ -82,60 +82,31 @@ export function pageSlice<T>(items: T[], page: number, perPage = 4) {
   };
 }
 
-export function dateKey(offsetDays: number): string {
-  const date = new Date();
-  date.setDate(date.getDate() + offsetDays);
-  return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
+const PAYROLL_REASON: Record<string, string> = {
+  path: 'files',
+  summary: 'summary',
+  jev: 'model',
+};
+
+/**
+ * Why the tracker put this row on the board, in one short line:
+ * "4 payroll files", "summary: payroll, payitem", or "model 0.81".
+ */
+export function payrollReason(change: PayrollChange): string {
+  if (change.reason === 'path') {
+    const count = change.matched_paths.length;
+    return `${count} payroll file${count === 1 ? '' : 's'}`;
+  }
+  if (change.reason === 'summary') {
+    return `summary: ${change.matched_terms.slice(0, 2).join(', ')}`;
+  }
+  if (change.reason === 'jev' && change.jev_payroll !== null) {
+    return `model ${change.jev_payroll.toFixed(2)}`;
+  }
+  return PAYROLL_REASON[change.reason] ?? 'matched';
 }
 
-export function todayKey(): string {
-  return dateKey(0);
+/** PRs the user has not acknowledged yet — what the dock badge counts. */
+export function unseenPayroll(changes: PayrollChange[]): PayrollChange[] {
+  return changes.filter((change) => !change.seen);
 }
-
-
-export function dueLabel(todo: TodoItem): { text: string; tone: string } {
-  const date = todo.due_date || todo.scheduled_date;
-  if (!date) return { text: '—', tone: 'task__due--later' };
-
-  const time = todo.scheduled_time ? ' · ' + todo.scheduled_time : '';
-  const today = todayKey();
-
-  if (date < today) return { text: 'Overdue', tone: 'task__due--alert' };
-  if (date === today) return { text: 'Today' + time, tone: 'task__due--warn' };
-
-  const tomorrow = new Date();
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  const tomorrowKey =
-    tomorrow.getFullYear() + '-' + pad(tomorrow.getMonth() + 1) + '-' + pad(tomorrow.getDate());
-  if (date === tomorrowKey) return { text: 'Tomorrow' + time, tone: 'task__due--later' };
-
-  const parsed = new Date(date + 'T00:00:00');
-  return {
-    text: parsed.toLocaleDateString([], { month: 'short', day: 'numeric' }) + time,
-    tone: 'task__due--later',
-  };
-}
-
-export function openTasks(todos: TodoItem[]): TodoItem[] {
-  const rank: Record<string, number> = { high: 0, medium: 1, low: 2 };
-  return todos
-    .filter((todo) => !todo.completed && todo.status !== 'archived')
-    .sort((a, b) => {
-      const dateA = a.due_date || a.scheduled_date;
-      const dateB = b.due_date || b.scheduled_date;
-      if (dateA && dateB && dateA !== dateB) return dateA < dateB ? -1 : 1;
-      if (dateA && !dateB) return -1;
-      if (!dateA && dateB) return 1;
-      return (rank[a.priority] ?? 1) - (rank[b.priority] ?? 1);
-    });
-}
-
-export function taskAttentionCount(todos: TodoItem[]): number {
-  const today = todayKey();
-  return todos.filter((todo) => {
-    if (todo.completed || todo.status === 'archived') return false;
-    const date = todo.due_date || todo.scheduled_date;
-    return date !== null && date <= today;
-  }).length;
-}
-

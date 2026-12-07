@@ -1,12 +1,10 @@
-import datetime
+import json
 import logging
-import re
 import sqlite3
 import time
 from pathlib import Path
 from dataclasses import dataclass
 
-from dateparser.search import search_dates
 
 logger = logging.getLogger(__name__)
 
@@ -16,12 +14,8 @@ _RETENTION_SECONDS = 7 * 24 * 60 * 60  # 7 days
 # history the attention thresholds get tuned against.
 _DECISION_RETENTION_SECONDS = 90 * 24 * 60 * 60
 
-_TIME_PATTERN = re.compile(
-    r'(\d{1,2}:\d{2})'
-    r'|\b(\d{1,2})\s*(am|pm)\b'
-    r'|\b(noon|midnight)\b',
-    re.IGNORECASE,
-)
+
+_PAYROLL_RETENTION_SECONDS = 30 * 24 * 60 * 60  # acknowledged rows, 30 days
 
 
 @dataclass
@@ -42,35 +36,28 @@ class Notification:
     decided_at: float | None = None
 
 
-@dataclass
-class Todo:
-    id: int
-    text: str
-    completed: bool
-    order_index: int
-    created_at: float
-    due_date: str | None
-    priority: str
-    status: str = "inbox"
-    notes: str = ""
-    scheduled_date: str | None = None
-    scheduled_time: str | None = None
-    reminder_at: float | None = None
-    last_reminded_at: float | None = None
-    source_app: str | None = None
-    source_sender: str | None = None
-    source_url: str | None = None
-    source_notification_id: int | None = None
-    archived_at: float | None = None
-
 
 @dataclass
-class Subtask:
+class PayrollChange:
+    """One pull request the tracker decided is payroll, plus why it decided that."""
+
     id: int
-    todo_id: int
-    text: str
-    completed: bool
-    order_index: int
+    repo: str
+    pr_id: int
+    title: str
+    author: str
+    state: str
+    source_branch: str
+    destination_branch: str
+    url: str
+    source_commit: str
+    updated_on: str
+    file_count: int
+    matched_paths: list[str]
+    matched_terms: list[str]
+    reason: str  # "path" (rule), "summary" (rule) or "jev" (model)
+    jev_payroll: float | None
+    seen: bool
     created_at: float
 
 
@@ -140,37 +127,46 @@ class Database:
             CREATE INDEX IF NOT EXISTS idx_notifications_created_at
                 ON notifications(created_at);
 
-            CREATE TABLE IF NOT EXISTS todos (
+            -- Pull requests the payroll tracker matched, with the evidence it
+            -- matched on. Rows survive until acknowledged, so a merged payroll
+            -- change never disappears just because it left the PR list.
+            CREATE TABLE IF NOT EXISTS payroll_changes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                text TEXT NOT NULL,
-                completed INTEGER NOT NULL DEFAULT 0,
-                order_index INTEGER NOT NULL DEFAULT 0,
+                repo TEXT NOT NULL,
+                pr_id INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                author TEXT NOT NULL DEFAULT '',
+                state TEXT NOT NULL DEFAULT '',
+                source_branch TEXT NOT NULL DEFAULT '',
+                destination_branch TEXT NOT NULL DEFAULT '',
+                url TEXT NOT NULL DEFAULT '',
+                source_commit TEXT NOT NULL DEFAULT '',
+                updated_on TEXT NOT NULL DEFAULT '',
+                file_count INTEGER NOT NULL DEFAULT 0,
+                matched_paths TEXT NOT NULL DEFAULT '[]',
+                matched_terms TEXT NOT NULL DEFAULT '[]',
+                reason TEXT NOT NULL DEFAULT 'path',
+                jev_payroll REAL,
+                seen INTEGER NOT NULL DEFAULT 0,
                 created_at REAL NOT NULL,
-                due_date TEXT,
-                priority TEXT NOT NULL DEFAULT 'medium',
-                status TEXT NOT NULL DEFAULT 'inbox',
-                notes TEXT NOT NULL DEFAULT '',
-                scheduled_date TEXT,
-                scheduled_time TEXT,
-                reminder_at REAL,
-                last_reminded_at REAL,
-                source_app TEXT,
-                source_sender TEXT,
-                source_url TEXT,
-                source_notification_id INTEGER,
-                archived_at REAL
+                UNIQUE(repo, pr_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_payroll_changes_seen
+                ON payroll_changes(seen);
+
+            -- Every pull request the tracker has judged, including the ones it
+            -- rejected. Without this the same non-payroll PR would be diffed
+            -- and sent to the model again on every poll.
+            CREATE TABLE IF NOT EXISTS payroll_checks (
+                repo TEXT NOT NULL,
+                pr_id INTEGER NOT NULL,
+                source_commit TEXT NOT NULL DEFAULT '',
+                payroll INTEGER NOT NULL DEFAULT 0,
+                jev_payroll REAL,
+                checked_at REAL NOT NULL,
+                PRIMARY KEY (repo, pr_id)
             );
 
-            CREATE TABLE IF NOT EXISTS subtasks (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                todo_id INTEGER NOT NULL REFERENCES todos(id) ON DELETE CASCADE,
-                text TEXT NOT NULL,
-                completed INTEGER NOT NULL DEFAULT 0,
-                order_index INTEGER NOT NULL DEFAULT 0,
-                created_at REAL NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_subtasks_todo_id
-                ON subtasks(todo_id);
         """)
 
         # Migration: decision facts on pre-existing notification rows.
@@ -520,855 +516,201 @@ class Database:
             logger.error(f"clear_read failed: {e}")
             return 0
 
+    # ── Payroll changes ───────────────────────────────────────────
+
+    def _row_to_payroll_change(self, row: sqlite3.Row) -> PayrollChange:
+        return PayrollChange(
+            id=row["id"],
+            repo=row["repo"],
+            pr_id=row["pr_id"],
+            title=row["title"],
+            author=row["author"],
+            state=row["state"],
+            source_branch=row["source_branch"],
+            destination_branch=row["destination_branch"],
+            url=row["url"],
+            source_commit=row["source_commit"],
+            updated_on=row["updated_on"],
+            file_count=row["file_count"],
+            matched_paths=json.loads(row["matched_paths"] or "[]"),
+            matched_terms=json.loads(row["matched_terms"] or "[]"),
+            reason=row["reason"],
+            jev_payroll=row["jev_payroll"],
+            seen=bool(row["seen"]),
+            created_at=row["created_at"],
+        )
+
+    def get_payroll_changes(self, limit: int = 100) -> list[PayrollChange]:
+        """Unacknowledged first, newest first within each half."""
+        if not self._usable:
+            return []
+        try:
+            conn = self._connect()
+            rows = conn.execute(
+                "SELECT * FROM payroll_changes ORDER BY seen ASC, updated_on DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            return [self._row_to_payroll_change(row) for row in rows]
+        except sqlite3.Error as e:
+            logger.error(f"get_payroll_changes failed: {e}")
+            return []
+
+    def get_payroll_change(self, repo: str, pr_id: int) -> PayrollChange | None:
+        if not self._usable:
+            return None
+        try:
+            conn = self._connect()
+            row = conn.execute(
+                "SELECT * FROM payroll_changes WHERE repo=? AND pr_id=?", (repo, pr_id)
+            ).fetchone()
+            return self._row_to_payroll_change(row) if row else None
+        except sqlite3.Error as e:
+            logger.error(f"get_payroll_change failed: {e}")
+            return None
+
+    def upsert_payroll_change(
+        self, *, repo: str, pr_id: int, title: str, author: str, state: str,
+        source_branch: str, destination_branch: str, url: str, source_commit: str,
+        updated_on: str, file_count: int, matched_paths: list[str],
+        matched_terms: list[str], reason: str, jev_payroll: float | None,
+    ) -> bool:
+        """Insert or refresh a payroll change. Returns True when the board moved.
+
+        A row the user already acknowledged comes back unflagged when new
+        commits land on it: the change is new work again, not a repeat.
+        """
+        if not self._usable:
+            return False
+        try:
+            conn = self._connect()
+            existing = conn.execute(
+                "SELECT source_commit, seen FROM payroll_changes WHERE repo=? AND pr_id=?",
+                (repo, pr_id),
+            ).fetchone()
+            paths = json.dumps(matched_paths)
+            terms = json.dumps(matched_terms)
+            if existing is None:
+                conn.execute(
+                    "INSERT INTO payroll_changes (repo, pr_id, title, author, state, "
+                    "source_branch, destination_branch, url, source_commit, updated_on, "
+                    "file_count, matched_paths, matched_terms, reason, jev_payroll, seen, "
+                    "created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)",
+                    (repo, pr_id, title, author, state, source_branch, destination_branch,
+                     url, source_commit, updated_on, file_count, paths, terms, reason,
+                     jev_payroll, time.time()),
+                )
+                conn.commit()
+                return True
+
+            if existing["source_commit"] == source_commit:
+                # Only the PR metadata moved (a comment, a label). Keep the
+                # acknowledged state and stay quiet.
+                conn.execute(
+                    "UPDATE payroll_changes SET state=?, updated_on=? WHERE repo=? AND pr_id=?",
+                    (state, updated_on, repo, pr_id),
+                )
+                conn.commit()
+                return False
+
+            conn.execute(
+                "UPDATE payroll_changes SET title=?, author=?, state=?, source_branch=?, "
+                "destination_branch=?, url=?, source_commit=?, updated_on=?, file_count=?, "
+                "matched_paths=?, matched_terms=?, reason=?, jev_payroll=?, seen=0 "
+                "WHERE repo=? AND pr_id=?",
+                (title, author, state, source_branch, destination_branch, url, source_commit,
+                 updated_on, file_count, paths, terms, reason, jev_payroll, repo, pr_id),
+            )
+            conn.commit()
+            return True
+        except sqlite3.Error as e:
+            logger.error(f"upsert_payroll_change failed: {e}")
+            return False
+
+    def ack_payroll_change(self, change_id: int) -> bool:
+        if not self._usable:
+            return False
+        try:
+            conn = self._connect()
+            cur = conn.execute(
+                "UPDATE payroll_changes SET seen=1 WHERE id=? AND seen=0", (change_id,)
+            )
+            conn.commit()
+            return cur.rowcount > 0
+        except sqlite3.Error as e:
+            logger.error(f"ack_payroll_change failed: {e}")
+            return False
+
+    def record_payroll_check(
+        self, *, repo: str, pr_id: int, source_commit: str, payroll: bool,
+        jev_payroll: float | None,
+    ) -> None:
+        """Remember the verdict for one commit so it is never judged twice."""
+        if not self._usable:
+            return
+        try:
+            conn = self._connect()
+            conn.execute(
+                "INSERT INTO payroll_checks (repo, pr_id, source_commit, payroll, "
+                "jev_payroll, checked_at) VALUES (?,?,?,?,?,?) "
+                "ON CONFLICT(repo, pr_id) DO UPDATE SET source_commit=excluded.source_commit, "
+                "payroll=excluded.payroll, jev_payroll=excluded.jev_payroll, "
+                "checked_at=excluded.checked_at",
+                (repo, pr_id, source_commit, 1 if payroll else 0, jev_payroll, time.time()),
+            )
+            conn.commit()
+        except sqlite3.Error as e:
+            logger.error(f"record_payroll_check failed: {e}")
+
+    def get_payroll_check(self, repo: str, pr_id: int) -> sqlite3.Row | None:
+        if not self._usable:
+            return None
+        try:
+            conn = self._connect()
+            return conn.execute(
+                "SELECT source_commit, payroll FROM payroll_checks WHERE repo=? AND pr_id=?",
+                (repo, pr_id),
+            ).fetchone()
+        except sqlite3.Error as e:
+            logger.error(f"get_payroll_check failed: {e}")
+            return None
+
+    def delete_payroll_change(self, repo: str, pr_id: int) -> bool:
+        """A later commit made the pull request stop being payroll."""
+        if not self._usable:
+            return False
+        try:
+            conn = self._connect()
+            cur = conn.execute(
+                "DELETE FROM payroll_changes WHERE repo=? AND pr_id=?", (repo, pr_id)
+            )
+            conn.commit()
+            return cur.rowcount > 0
+        except sqlite3.Error as e:
+            logger.error(f"delete_payroll_change failed: {e}")
+            return False
+
+    def ack_all_payroll_changes(self) -> int:
+        if not self._usable:
+            return 0
+        try:
+            conn = self._connect()
+            cur = conn.execute("UPDATE payroll_changes SET seen=1 WHERE seen=0")
+            conn.commit()
+            return cur.rowcount
+        except sqlite3.Error as e:
+            logger.error(f"ack_all_payroll_changes failed: {e}")
+            return 0
+
     def _cleanup_old(self, conn: sqlite3.Connection):
         cutoff = time.time() - _RETENTION_SECONDS
         conn.execute("DELETE FROM notifications WHERE created_at < ?", (cutoff,))
-
-    # ── Todos ─────────────────────────────────────────────────────
-
-    def _ensure_todos_table(self):
-        """Ensure the todos table exists and has all required columns."""
-        try:
-            conn = self._connect()
-            conn.executescript("""
-                CREATE TABLE IF NOT EXISTS todos (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    text TEXT NOT NULL,
-                    completed INTEGER NOT NULL DEFAULT 0,
-                    order_index INTEGER NOT NULL DEFAULT 0,
-                    created_at REAL NOT NULL,
-                    due_date TEXT,
-                    priority TEXT NOT NULL DEFAULT 'medium',
-                    status TEXT NOT NULL DEFAULT 'inbox',
-                    notes TEXT NOT NULL DEFAULT '',
-                    scheduled_date TEXT,
-                    scheduled_time TEXT,
-                    reminder_at REAL,
-                    last_reminded_at REAL,
-                    source_app TEXT,
-                    source_sender TEXT,
-                    source_url TEXT,
-                    source_notification_id INTEGER,
-                    archived_at REAL
-                );
-            """)
-            # Migrations: add columns if they don't exist yet
-            existing = {r[1] for r in conn.execute("PRAGMA table_info(todos)").fetchall()}
-            for col, col_def in [
-                ("due_date", "TEXT"),
-                ("priority", "TEXT NOT NULL DEFAULT 'medium'"),
-                ("status", "TEXT NOT NULL DEFAULT 'inbox'"),
-                ("notes", "TEXT NOT NULL DEFAULT ''"),
-                ("scheduled_date", "TEXT"),
-                ("scheduled_time", "TEXT"),
-                ("reminder_at", "REAL"),
-                ("last_reminded_at", "REAL"),
-                ("source_app", "TEXT"),
-                ("source_sender", "TEXT"),
-                ("source_url", "TEXT"),
-                ("source_notification_id", "INTEGER"),
-                ("archived_at", "REAL"),
-            ]:
-                if col not in existing:
-                    conn.execute(f"ALTER TABLE todos ADD COLUMN {col} {col_def}")
-
-            # One-time backfill for legacy rows (user_version gate prevents re-runs)
-            version = conn.execute("PRAGMA user_version").fetchone()[0]
-            if version < 2:
-                conn.execute("UPDATE todos SET status='completed' WHERE status='inbox' AND completed=1")
-                conn.execute(
-                    "UPDATE todos SET status='active' WHERE status='inbox' AND completed=0 "
-                    "AND (due_date IS NOT NULL OR priority != 'medium')"
-                )
-                conn.execute("PRAGMA user_version = 2")
-            conn.commit()
-        except sqlite3.Error as e:
-            logger.error(f"_ensure_todos_table failed: {e}")
-
-    # Words that match typical date indicators — used to filter false positives
-    _DATE_WORDS = {
-        'today', 'tomorrow', 'yesterday',
-        'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
-        'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun',
-        'january', 'february', 'march', 'april', 'may', 'june',
-        'july', 'august', 'september', 'october', 'november', 'december',
-        'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec',
-        'next', 'last', 'this',
-        'day', 'days', 'week', 'weeks', 'month', 'months', 'year', 'years',
-    }
-
-    @staticmethod
-    def _parse_explicit_time(text: str) -> str | None:
-        """Extract a wall-clock time from text as 'HH:MM'.
-
-        Handles '10am', '10 pm', '2:30pm', '14:00', 'noon', 'midnight'.
-        Done with our own regex because dateparser.search_dates v1.4.1
-        mangles am/pm without a colon ('tomorrow 10am' → current wall-clock).
-        """
-        m = _TIME_PATTERN.search(text)
-        if not m:
-            return None
-        if m.group(1):
-            hh, mm = m.group(1).split(':')
-            return f'{int(hh):02d}:{mm}'
-        if m.group(4):
-            return '12:00' if m.group(4).lower() == 'noon' else '00:00'
-        h = int(m.group(2)) % 12
-        if m.group(3).lower() == 'pm':
-            h += 12
-        return f'{h:02d}:00'
-
-    _DATE_SHAPE = re.compile(r'\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}')
-
-    @staticmethod
-    def _is_date_candidate(substr: str) -> bool:
-        """True when a search_dates hit is a genuine date expression.
-
-        A hit must carry a date word (today/tomorrow/weekday/month/next…)
-        or a date-shaped number ("2026-10-31", "31/10"). A bare month and a
-        time-only hit ("oct", "2pm") are rejected: dateparser returns both
-        when task text confuses its tokenizer.
-        """
-        stripped = substr.strip().lower().rstrip('.')
-        if len(stripped) < 3:
-            return False
-        if stripped in Database._MONTHS:
-            return False
-        if _TIME_PATTERN.fullmatch(stripped):
-            return False
-
-        words = set(re.findall(r'[a-z]+', stripped))
-        return bool(words & Database._DATE_WORDS) or bool(Database._DATE_SHAPE.search(stripped))
-
-    _WEEKDAYS = {
-        'monday': 0, 'tuesday': 1, 'wednesday': 2, 'thursday': 3,
-        'friday': 4, 'saturday': 5, 'sunday': 6,
-    }
-
-    _MONTHS = {
-        'january': 1, 'february': 2, 'march': 3, 'april': 4, 'may': 5, 'june': 6,
-        'july': 7, 'august': 8, 'september': 9, 'october': 10, 'november': 11,
-        'december': 12, 'jan': 1, 'feb': 2, 'mar': 3, 'apr': 4, 'jun': 6,
-        'jul': 7, 'aug': 8, 'sep': 9, 'sept': 9, 'oct': 10, 'nov': 11, 'dec': 12,
-    }
-
-    @staticmethod
-    def _month_day(month: int, day: int, matched: str, today: datetime.date):
-        try:
-            date = datetime.date(today.year, month, day)
-        except ValueError:
-            return None
-        if date < today:
-            try:
-                date = datetime.date(today.year + 1, month, day)
-            except ValueError:
-                return None
-        return date, matched
-
-    @staticmethod
-    def _find_relative_date(text: str, explicit_time: str | None):
-        """Fallback for dateparser: it returns None when the text holds tokens
-        like "test2", so common relative phrases are parsed here instead."""
-        lower = text.lower()
-        today = datetime.date.today()
-
-        if 'day after tomorrow' in lower:
-            return today + datetime.timedelta(days=2), 'day after tomorrow'
-
-        for word in ('tomorrow', 'tmrw', 'tmr', 'tomorow'):
-            if re.search(r'\b' + word + r'\b', lower):
-                return today + datetime.timedelta(days=1), word
-
-        for word in ('today', 'tonight'):
-            if re.search(r'\b' + word + r'\b', lower):
-                return today, word
-
-        if re.search(r'\bnext week\b', lower):
-            return today + datetime.timedelta(days=7), 'next week'
-
-        match = re.search(r'\bin\s+(\d+)\s+(days?|weeks?)\b', lower)
-        if match:
-            days = int(match.group(1)) * (7 if match.group(2).startswith('week') else 1)
-            return today + datetime.timedelta(days=days), match.group(0)
-
-        weekdays = '|'.join(Database._WEEKDAYS)
-        match = re.search(r'\b(?:next\s+)?(' + weekdays + r')\b', lower)
-        if match:
-            ahead = (Database._WEEKDAYS[match.group(1)] - today.weekday()) % 7
-            if ahead == 0:
-                if explicit_time is None:
-                    ahead = 7
-                else:
-                    hour, minute = map(int, explicit_time.split(':'))
-                    if datetime.time(hour, minute) <= datetime.datetime.now().time():
-                        ahead = 7
-            return today + datetime.timedelta(days=ahead), match.group(0)
-
-        match = re.search(r'\b(\d{4})-(\d{2})-(\d{2})\b', text)
-        if match:
-            try:
-                return datetime.date.fromisoformat(match.group(0)), match.group(0)
-            except ValueError:
-                pass
-
-        months = '|'.join(Database._MONTHS)
-        match = re.search(r'\b(' + months + r')\.?\s+(\d{1,2})\b', lower)
-        if match:
-            return Database._month_day(
-                Database._MONTHS[match.group(1)], int(match.group(2)), match.group(0), today
-            )
-
-        match = re.search(r'\b(\d{1,2})\s+(' + months + r')\b', lower)
-        if match:
-            return Database._month_day(
-                Database._MONTHS[match.group(2)], int(match.group(1)), match.group(0), today
-            )
-
-        return None
-
-    @staticmethod
-    def _parse_todo_meta(text: str) -> tuple[str, str | None, str, str | None, str | None, float | None]:
-        """Parse natural language date/time and !priority tags from todo text.
-
-        Returns (clean_text, due_date, priority, scheduled_date, scheduled_time, reminder_at).
-        Priority tags: !high/!h, !medium/!m, !low/!l (case-insensitive, last win).
-        Date: dateparser.search_dates first, then a relative-day fallback because
-        it returns nothing for text containing tokens like "test2". Time is
-        extracted by our own regex (search_dates drops am/pm without a colon,
-        see _parse_explicit_time).
-        An explicit time schedules the task at that datetime but does NOT
-        auto-set a reminder — schedule and reminder are deliberately
-        independent controls (set the reminder separately, e.g. 10 min before).
-        """
-
-        priority = "medium"
-
-        # Extract priority tags — last one wins
-        for match in re.finditer(r'!\s*(high|h|medium|m|low|l)\b', text, re.IGNORECASE):
-            tag = match.group(1).lower()
-            if tag in ('high', 'h'):
-                priority = 'high'
-            elif tag in ('medium', 'm'):
-                priority = 'medium'
-            elif tag in ('low', 'l'):
-                priority = 'low'
-
-        # Remove all priority tags from text
-        clean = re.sub(r'!\s*(high|h|medium|m|low|l)\b', '', text, flags=re.IGNORECASE).strip()
-        # Collapse multiple spaces
-        clean = re.sub(r'\s+', ' ', clean).strip()
-
-        time_match = _TIME_PATTERN.search(clean)
-        explicit_time = Database._parse_explicit_time(clean) if clean else None
-
-        due_date = None
-        scheduled_date = scheduled_time = None
-        reminder_at = None
-        matched_date = None
-
-        if clean:
-            results = search_dates(clean, settings={'PREFER_DATES_FROM': 'future'})
-            if results:
-                for substr, dt in results:
-                    if Database._is_date_candidate(substr):
-                        due_date = dt.strftime('%Y-%m-%d')
-                        matched_date = substr
-                        break
-
-            if due_date is None:
-                relative = Database._find_relative_date(clean, explicit_time)
-                if relative:
-                    due_date, matched_date = relative[0].strftime('%Y-%m-%d'), relative[1]
-
-        if matched_date:
-            clean = re.sub(
-                re.escape(matched_date), '', clean, count=1, flags=re.IGNORECASE
-            ).strip()
-            if explicit_time:
-                scheduled_date = due_date
-                scheduled_time = explicit_time
-                if time_match:
-                    clean = re.sub(
-                        re.escape(time_match.group(0)), '', clean, count=1, flags=re.IGNORECASE
-                    ).strip()
-            clean = re.sub(r'\s+', ' ', clean).strip()
-
-        return clean, due_date, priority, scheduled_date, scheduled_time, reminder_at
-
-    def create_todo(self, text: str) -> Todo | None:
-        if not self._usable:
-            return None
-        self._ensure_todos_table()
-        try:
-            (clean_text, due_date, priority,
-             scheduled_date, scheduled_time, reminder_at) = self._parse_todo_meta(text)
-            if not clean_text:
-                return None
-            conn = self._connect()
-            return self._insert_todo(
-                conn, text=clean_text, due_date=due_date, priority=priority,
-                scheduled_date=scheduled_date, scheduled_time=scheduled_time,
-                reminder_at=reminder_at,
-            )
-        except sqlite3.Error as e:
-            logger.error(f"create_todo failed: {e}")
-            return None
-
-    @staticmethod
-    def _reminder_for(date: str | None, time: str | None) -> float | None:
-        """The reminder is always five minutes before the due datetime."""
-        if not date or not time:
-            return None
-        try:
-            due = datetime.datetime.strptime(f"{date} {time}", "%Y-%m-%d %H:%M")
-        except ValueError:
-            return None
-        return (due - datetime.timedelta(minutes=5)).timestamp()
-
-    def _sync_reminder(self, conn: sqlite3.Connection, todo_id: int) -> None:
-        todo = self._fetch_todo(conn, todo_id)
-        if not todo:
-            return
-        reminder = self._reminder_for(todo.scheduled_date or todo.due_date, todo.scheduled_time)
+        payroll_cutoff = time.time() - _PAYROLL_RETENTION_SECONDS
         conn.execute(
-            "UPDATE todos SET reminder_at = ?, last_reminded_at = NULL WHERE id = ?",
-            (reminder, todo_id),
+            "DELETE FROM payroll_changes WHERE seen=1 AND created_at < ?", (payroll_cutoff,)
         )
-        conn.commit()
-
-    def _insert_todo(self, conn: sqlite3.Connection, *, text: str, order_index: int | None = None,
-                     due_date: str | None = None, priority: str = "medium", status: str = "inbox",
-                     notes: str = "",
-                     scheduled_date: str | None = None, scheduled_time: str | None = None,
-                     reminder_at: float | None = None,
-                     source_app: str | None = None, source_sender: str | None = None,
-                     source_url: str | None = None,
-                     source_notification_id: int | None = None) -> Todo | None:
-        """Insert a todo row and return it."""
-        if order_index is None:
-            row = conn.execute(
-                "SELECT COALESCE(MAX(order_index), -1) AS mx FROM todos"
-            ).fetchone()
-            order_index = (row["mx"] if row else -1) + 1
-        now = time.time()
-        if reminder_at is None:
-            reminder_at = self._reminder_for(scheduled_date or due_date, scheduled_time)
-        cur = conn.execute(
-            "INSERT INTO todos (text, order_index, created_at, due_date, priority, status, "
-            "notes, scheduled_date, scheduled_time, reminder_at, "
-            "source_app, source_sender, source_url, "
-            "source_notification_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (text, order_index, now, due_date, priority, status, notes,
-             scheduled_date, scheduled_time, reminder_at,
-             source_app, source_sender, source_url,
-             source_notification_id),
-        )
-        conn.commit()
-        return self._fetch_todo(conn, cur.lastrowid)
-
-    def _row_to_todo(self, row: sqlite3.Row) -> Todo:
-        status = row["status"] if "status" in row.keys() else (
-            "completed" if row["completed"] else "inbox"
-        )
-        return Todo(
-            id=row["id"],
-            text=row["text"],
-            completed=status == "completed",
-            order_index=row["order_index"],
-            created_at=row["created_at"],
-            due_date=row["due_date"] if row["due_date"] else None,
-            priority=row["priority"] if row["priority"] else "medium",
-            status=status,
-            notes=row["notes"] if "notes" in row.keys() else "",
-            scheduled_date=row["scheduled_date"] if "scheduled_date" in row.keys() else None,
-            scheduled_time=row["scheduled_time"] if "scheduled_time" in row.keys() else None,
-            reminder_at=row["reminder_at"] if "reminder_at" in row.keys() else None,
-            last_reminded_at=row["last_reminded_at"] if "last_reminded_at" in row.keys() else None,
-            source_app=row["source_app"] if "source_app" in row.keys() else None,
-            source_sender=row["source_sender"] if "source_sender" in row.keys() else None,
-            source_url=row["source_url"] if "source_url" in row.keys() else None,
-            source_notification_id=row["source_notification_id"]
-            if "source_notification_id" in row.keys() else None,
-            archived_at=row["archived_at"] if "archived_at" in row.keys() else None,
-        )
-
-    def _fetch_todo(self, conn: sqlite3.Connection, todo_id: int) -> Todo | None:
-        row = conn.execute(
-            "SELECT * FROM todos WHERE id = ?",
-            (todo_id,),
-        ).fetchone()
-        return self._row_to_todo(row) if row else None
-
-    def _apply_status(self, conn: sqlite3.Connection, todo_id: int, status: str) -> Todo | None:
-        """Set lifecycle status and keep the legacy `completed` column in sync."""
-        completed = 1 if status == "completed" else 0
-        archived_at = time.time() if status == "archived" else None
         conn.execute(
-            "UPDATE todos SET status=?, completed=?, archived_at=? WHERE id=?",
-            (status, completed, archived_at, todo_id),
+            "DELETE FROM payroll_checks WHERE checked_at < ?", (payroll_cutoff,)
         )
-        conn.commit()
-        return self._fetch_todo(conn, todo_id)
-
-    def toggle_todo(self, todo_id: int) -> Todo | None:
-        """Complete or reopen a todo."""
-        if not self._usable:
-            return None
-        self._ensure_todos_table()
-        try:
-            conn = self._connect()
-            todo = self._fetch_todo(conn, todo_id)
-            if not todo:
-                return None
-            if todo.status == "completed":
-                return self._apply_status(conn, todo_id, "active")
-            return self._complete_todo(conn, todo)
-        except sqlite3.Error as e:
-            logger.error(f"toggle_todo failed: {e}")
-            return None
-
-    def _complete_todo(self, conn: sqlite3.Connection, todo: Todo) -> Todo | None:
-        """Mark a todo complete."""
-        return self._apply_status(conn, todo.id, "completed")
-
-    def update_todo_text(self, todo_id: int, text: str) -> Todo | None:
-        if not self._usable:
-            return None
-        self._ensure_todos_table()
-        try:
-            conn = self._connect()
-            conn.execute(
-                "UPDATE todos SET text = ? WHERE id = ?",
-                (text, todo_id),
-            )
-            conn.commit()
-            return self._fetch_todo(conn, todo_id)
-        except sqlite3.Error as e:
-            logger.error(f"update_todo_text failed: {e}")
-            return None
-
-    def update_todo_status(self, todo_id: int, status: str) -> Todo | None:
-        if not self._usable:
-            return None
-        if status not in ("inbox", "active", "waiting", "completed", "archived"):
-            return None
-        self._ensure_todos_table()
-        try:
-            conn = self._connect()
-            return self._apply_status(conn, todo_id, status)
-        except sqlite3.Error as e:
-            logger.error(f"update_todo_status failed: {e}")
-            return None
-
-    def update_todo_notes(self, todo_id: int, notes: str) -> Todo | None:
-        if not self._usable:
-            return None
-        self._ensure_todos_table()
-        try:
-            conn = self._connect()
-            conn.execute("UPDATE todos SET notes = ? WHERE id = ?", (notes, todo_id))
-            conn.commit()
-            return self._fetch_todo(conn, todo_id)
-        except sqlite3.Error as e:
-            logger.error(f"update_todo_notes failed: {e}")
-            return None
-
-    def update_todo_schedule(self, todo_id: int, scheduled_date: str | None,
-                             scheduled_time: str | None) -> Todo | None:
-        if not self._usable:
-            return None
-        if scheduled_date is not None:
-            try:
-                datetime.date.fromisoformat(scheduled_date)
-            except ValueError:
-                return None
-        if scheduled_time is not None:
-            if not (len(scheduled_time) == 5 and scheduled_time[2] == ":"
-                    and scheduled_time[:2].isdigit() and scheduled_time[3:].isdigit()):
-                return None
-            hh, mm = int(scheduled_time[:2]), int(scheduled_time[3:])
-            if hh > 23 or mm > 59:
-                return None
-        self._ensure_todos_table()
-        try:
-            conn = self._connect()
-            conn.execute(
-                "UPDATE todos SET scheduled_date = ?, scheduled_time = ? WHERE id = ?",
-                (scheduled_date, scheduled_time, todo_id),
-            )
-            conn.commit()
-            self._sync_reminder(conn, todo_id)
-            return self._fetch_todo(conn, todo_id)
-        except sqlite3.Error as e:
-            logger.error(f"update_todo_schedule failed: {e}")
-            return None
-
-    def update_todo_reminder(self, todo_id: int, reminder_at: float | None) -> Todo | None:
-        """Set an absolute-epoch reminder. Changing it resets last_reminded_at."""
-        if not self._usable:
-            return None
-        if reminder_at is not None:
-            try:
-                reminder_at = float(reminder_at)
-            except (TypeError, ValueError):
-                return None
-        self._ensure_todos_table()
-        try:
-            conn = self._connect()
-            conn.execute(
-                "UPDATE todos SET reminder_at = ?, last_reminded_at = NULL WHERE id = ?",
-                (reminder_at, todo_id),
-            )
-            conn.commit()
-            return self._fetch_todo(conn, todo_id)
-        except sqlite3.Error as e:
-            logger.error(f"update_todo_reminder failed: {e}")
-            return None
-
-    def attach_todo_context(self, todo_id: int, source_app: str | None = None,
-                            source_sender: str | None = None, source_url: str | None = None,
-                            source_notification_id: int | None = None) -> Todo | None:
-        """Attach manual source context. Never auto-invoked from notification text."""
-        if not self._usable:
-            return None
-        self._ensure_todos_table()
-        try:
-            conn = self._connect()
-            conn.execute(
-                "UPDATE todos SET source_app = ?, source_sender = ?, source_url = ?, "
-                "source_notification_id = ? WHERE id = ?",
-                (source_app, source_sender, source_url, source_notification_id, todo_id),
-            )
-            conn.commit()
-            return self._fetch_todo(conn, todo_id)
-        except sqlite3.Error as e:
-            logger.error(f"attach_todo_context failed: {e}")
-            return None
-
-    def get_due_reminders(self, now_ts: float | None = None) -> list[Todo]:
-        """Todos whose reminder is due and not yet fired for this reminder time."""
-        if not self._usable:
-            return []
-        now = now_ts if now_ts is not None else time.time()
-        self._ensure_todos_table()
-        try:
-            conn = self._connect()
-            rows = conn.execute(
-                "SELECT * FROM todos WHERE reminder_at IS NOT NULL AND reminder_at <= ? "
-                "AND status NOT IN ('completed','archived') "
-                "AND (last_reminded_at IS NULL OR last_reminded_at < reminder_at)",
-                (now,),
-            ).fetchall()
-            return [self._row_to_todo(r) for r in rows]
-        except sqlite3.Error as e:
-            logger.error(f"get_due_reminders failed: {e}")
-            return []
-
-    def mark_reminded(self, todo_id: int, ts: float | None = None) -> bool:
-        """Record that a reminder fired so it is not re-emitted."""
-        if not self._usable:
-            return False
-        try:
-            conn = self._connect()
-            cur = conn.execute(
-                "UPDATE todos SET last_reminded_at = ? WHERE id = ?",
-                (ts if ts is not None else time.time(), todo_id),
-            )
-            conn.commit()
-            return cur.rowcount > 0
-        except sqlite3.Error as e:
-            logger.error(f"mark_reminded failed: {e}")
-            return False
-
-    def update_todo_priority(self, todo_id: int, priority: str) -> Todo | None:
-        if not self._usable:
-            return None
-        if priority not in ('high', 'medium', 'low'):
-            return None
-        self._ensure_todos_table()
-        try:
-            conn = self._connect()
-            conn.execute("UPDATE todos SET priority = ? WHERE id = ?", (priority, todo_id))
-            conn.commit()
-            return self._fetch_todo(conn, todo_id)
-        except sqlite3.Error as e:
-            logger.error(f"update_todo_priority failed: {e}")
-            return None
-
-    def update_todo_due_date(self, todo_id: int, due_date: str | None) -> Todo | None:
-        if not self._usable:
-            return None
-        if due_date is not None:
-            try:
-                datetime.date.fromisoformat(due_date)
-            except ValueError:
-                return None
-        self._ensure_todos_table()
-        try:
-            conn = self._connect()
-            conn.execute("UPDATE todos SET due_date = ? WHERE id = ?", (due_date, todo_id))
-            conn.commit()
-            self._sync_reminder(conn, todo_id)
-            return self._fetch_todo(conn, todo_id)
-        except sqlite3.Error as e:
-            logger.error(f"update_todo_due_date failed: {e}")
-            return None
-
-    def reorder_todo(self, todo_id: int, order_index: int) -> bool:
-        if not self._usable:
-            return False
-        self._ensure_todos_table()
-        try:
-            conn = self._connect()
-            cur = conn.execute(
-                "UPDATE todos SET order_index = ? WHERE id = ?",
-                (order_index, todo_id),
-            )
-            conn.commit()
-            return cur.rowcount > 0
-        except sqlite3.Error as e:
-            logger.error(f"reorder_todo failed: {e}")
-            return False
-
-    def delete_todo(self, todo_id: int) -> bool:
-        """Soft-delete: archive the todo instead of destroying it."""
-        if not self._usable:
-            return False
-        self._ensure_todos_table()
-        try:
-            conn = self._connect()
-            cur = conn.execute(
-                "UPDATE todos SET status='archived', completed=0, archived_at=? WHERE id=?",
-                (time.time(), todo_id),
-            )
-            conn.commit()
-            return cur.rowcount > 0
-        except sqlite3.Error as e:
-            logger.error(f"delete_todo failed: {e}")
-            return False
-
-    def purge_todo(self, todo_id: int) -> bool:
-        """Permanent delete (maintenance only — not exposed to the dashboard)."""
-        if not self._usable:
-            return False
-        self._ensure_todos_table()
-        try:
-            conn = self._connect()
-            conn.execute("DELETE FROM subtasks WHERE todo_id = ?", (todo_id,))
-            cur = conn.execute("DELETE FROM todos WHERE id = ?", (todo_id,))
-            conn.commit()
-            return cur.rowcount > 0
-        except sqlite3.Error as e:
-            logger.error(f"purge_todo failed: {e}")
-            return False
-
-    def get_all_todos(self) -> list[Todo]:
-        if not self._usable:
-            return []
-        self._ensure_todos_table()
-        try:
-            conn = self._connect()
-            rows = conn.execute(
-                "SELECT * FROM todos WHERE status != 'archived' ORDER BY order_index ASC"
-            ).fetchall()
-            return [self._row_to_todo(r) for r in rows]
-        except sqlite3.Error as e:
-            logger.error(f"get_all_todos failed: {e}")
-            return []
-
-
-    # ── Subtasks ──────────────────────────────────────────────────
-
-    def _ensure_subtasks_table(self):
-        """Ensure the subtasks table exists."""
-        try:
-            conn = self._connect()
-            conn.executescript("""
-                CREATE TABLE IF NOT EXISTS subtasks (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    todo_id INTEGER NOT NULL REFERENCES todos(id) ON DELETE CASCADE,
-                    text TEXT NOT NULL,
-                    completed INTEGER NOT NULL DEFAULT 0,
-                    order_index INTEGER NOT NULL DEFAULT 0,
-                    created_at REAL NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_subtasks_todo_id
-                    ON subtasks(todo_id);
-            """)
-            conn.commit()
-        except sqlite3.Error as e:
-            logger.error(f"_ensure_subtasks_table failed: {e}")
-
-    def _row_to_subtask(self, row: sqlite3.Row) -> Subtask:
-        return Subtask(
-            id=row["id"],
-            todo_id=row["todo_id"],
-            text=row["text"],
-            completed=bool(row["completed"]),
-            order_index=row["order_index"],
-            created_at=row["created_at"],
-        )
-
-    def get_subtasks_for_todo(self, todo_id: int) -> list[Subtask]:
-        """Return all subtasks for a given todo, ordered by order_index."""
-        if not self._usable:
-            return []
-        self._ensure_subtasks_table()
-        try:
-            conn = self._connect()
-            rows = conn.execute(
-                "SELECT id, todo_id, text, completed, order_index, created_at "
-                "FROM subtasks WHERE todo_id = ? ORDER BY order_index ASC",
-                (todo_id,),
-            ).fetchall()
-            return [self._row_to_subtask(r) for r in rows]
-        except sqlite3.Error as e:
-            logger.error(f"get_subtasks_for_todo({todo_id}) failed: {e}")
-            return []
-
-    def get_all_subtasks(self) -> dict[int, list[Subtask]]:
-        """Return all subtasks grouped by todo_id."""
-        if not self._usable:
-            return {}
-        self._ensure_subtasks_table()
-        try:
-            conn = self._connect()
-            rows = conn.execute(
-                "SELECT id, todo_id, text, completed, order_index, created_at "
-                "FROM subtasks ORDER BY todo_id, order_index ASC"
-            ).fetchall()
-            result: dict[int, list[Subtask]] = {}
-            for r in rows:
-                s = self._row_to_subtask(r)
-                result.setdefault(s.todo_id, []).append(s)
-            return result
-        except sqlite3.Error as e:
-            logger.error(f"get_all_subtasks failed: {e}")
-            return {}
-
-    def create_subtask(self, todo_id: int, text: str) -> Subtask | None:
-        """Add a subtask to a todo. Max 20 per todo."""
-        if not self._usable:
-            return None
-        if not text.strip():
-            return None
-        self._ensure_subtasks_table()
-        try:
-            conn = self._connect()
-            # Check max count
-            count_row = conn.execute(
-                "SELECT COUNT(*) AS cnt FROM subtasks WHERE todo_id = ?",
-                (todo_id,),
-            ).fetchone()
-            if count_row and count_row["cnt"] >= 20:
-                logger.warning(f"Todo {todo_id} already has 20 subtasks, max reached")
-                return None
-            # Verify the parent todo exists
-            parent = conn.execute("SELECT id FROM todos WHERE id = ?", (todo_id,)).fetchone()
-            if not parent:
-                logger.warning(f"Todo {todo_id} not found, cannot add subtask")
-                return None
-            now = time.time()
-            # Get next order_index
-            order_row = conn.execute(
-                "SELECT COALESCE(MAX(order_index), -1) AS mx FROM subtasks WHERE todo_id = ?",
-                (todo_id,),
-            ).fetchone()
-            next_order = (order_row["mx"] if order_row else -1) + 1
-            cur = conn.execute(
-                "INSERT INTO subtasks (todo_id, text, order_index, created_at) "
-                "VALUES (?, ?, ?, ?)",
-                (todo_id, text.strip(), next_order, now),
-            )
-            conn.commit()
-            return Subtask(
-                id=cur.lastrowid,
-                todo_id=todo_id,
-                text=text.strip(),
-                completed=False,
-                order_index=next_order,
-                created_at=now,
-            )
-        except sqlite3.Error as e:
-            logger.error(f"create_subtask failed: {e}")
-            return None
-
-    def toggle_subtask(self, subtask_id: int) -> Subtask | None:
-        """Toggle a subtask's completion status."""
-        if not self._usable:
-            return None
-        self._ensure_subtasks_table()
-        try:
-            conn = self._connect()
-            conn.execute(
-                "UPDATE subtasks SET completed = 1 - completed WHERE id = ?",
-                (subtask_id,),
-            )
-            conn.commit()
-            row = conn.execute(
-                "SELECT id, todo_id, text, completed, order_index, created_at "
-                "FROM subtasks WHERE id = ?",
-                (subtask_id,),
-            ).fetchone()
-            return self._row_to_subtask(row) if row else None
-        except sqlite3.Error as e:
-            logger.error(f"toggle_subtask failed: {e}")
-            return None
-
-    def update_subtask_text(self, subtask_id: int, text: str) -> Subtask | None:
-        """Update a subtask's text."""
-        if not self._usable:
-            return None
-        if not text.strip():
-            return None
-        self._ensure_subtasks_table()
-        try:
-            conn = self._connect()
-            conn.execute(
-                "UPDATE subtasks SET text = ? WHERE id = ?",
-                (text.strip(), subtask_id),
-            )
-            conn.commit()
-            row = conn.execute(
-                "SELECT id, todo_id, text, completed, order_index, created_at "
-                "FROM subtasks WHERE id = ?",
-                (subtask_id,),
-            ).fetchone()
-            return self._row_to_subtask(row) if row else None
-        except sqlite3.Error as e:
-            logger.error(f"update_subtask_text failed: {e}")
-            return None
-
-    def delete_subtask(self, subtask_id: int) -> bool:
-        """Delete a subtask."""
-        if not self._usable:
-            return False
-        self._ensure_subtasks_table()
-        try:
-            conn = self._connect()
-            cur = conn.execute("DELETE FROM subtasks WHERE id = ?", (subtask_id,))
-            conn.commit()
-            return cur.rowcount > 0
-        except sqlite3.Error as e:
-            logger.error(f"delete_subtask failed: {e}")
-            return False
-
-    def reorder_subtask(self, subtask_id: int, order_index: int) -> bool:
-        """Update a subtask's order_index."""
-        if not self._usable:
-            return False
-        self._ensure_subtasks_table()
-        try:
-            conn = self._connect()
-            cur = conn.execute(
-                "UPDATE subtasks SET order_index = ? WHERE id = ?",
-                (order_index, subtask_id),
-            )
-            conn.commit()
-            return cur.rowcount > 0
-        except sqlite3.Error as e:
-            logger.error(f"reorder_subtask failed: {e}")
-            return False
 
 
 db = Database()

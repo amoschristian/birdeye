@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'preact/hooks';
 import type {
   AppConfig, TabState, Notification, MonitorData, SpotifyState,
-  CalendarEvent, TodoItem, TodoStatus, ServerMessage, ClientMessage,
+  CalendarEvent, PayrollChange, ServerMessage, ClientMessage,
   ServerProcessAckMessage, SpotifyLoopMode,
 } from '../types';
 import { useSound } from './useSound';
@@ -16,8 +16,6 @@ interface UseWebSocketReturn {
   apps: AppConfig[];
   tabs: TabState[];
   notifications: Notification[];
-  todos: TodoItem[];
-  todoReminders: TodoItem[];
   monitorData: MonitorData | null;
   processAck: ServerProcessAckMessage | null;
   spotifyData: SpotifyState | null;
@@ -36,24 +34,10 @@ interface UseWebSocketReturn {
   spotifyCommand: (command: SpotifyCommand) => void;
   switchWorkspace: () => void;
   goToWorkspace: (workspace: number) => void;
-  addTodo: (text: string) => void;
-  toggleTodo: (id: number) => void;
-  deleteTodo: (id: number) => void;
-  editTodo: (id: number, text: string) => void;
-  setPriority: (id: number, priority: 'high' | 'medium' | 'low') => void;
-  setDueDate: (id: number, dueDate: string | null) => void;
-  setStatus: (id: number, status: TodoStatus) => void;
-  setNotes: (id: number, notes: string) => void;
-  setSchedule: (id: number, scheduledDate: string | null, scheduledTime: string | null) => void;
-  setReminder: (id: number, reminderAt: number | null) => void;
-  attachContext: (id: number, context: { source_app?: string | null; source_sender?: string | null; source_url?: string | null; source_notification_id?: number | null }) => void;
-  reorderTodo: (id: number, orderIndex: number) => void;
-  addSubtask: (todoId: number, text: string) => void;
-  toggleSubtask: (id: number) => void;
-  editSubtask: (id: number, text: string) => void;
-  deleteSubtask: (id: number) => void;
-  reorderSubtask: (id: number, orderIndex: number) => void;
-  dismissReminder: (id: number) => void;
+  payrollChanges: PayrollChange[];
+  ackPayroll: (id: number) => void;
+  ackAllPayroll: () => void;
+  openPayroll: (url: string) => void;
 }
 
 function calcUnreadCounts(notifications: Notification[]): Record<string, number> {
@@ -74,15 +58,12 @@ export function useWebSocket(host: string): UseWebSocketReturn {
   const [processAck, setProcessAck] = useState<ServerProcessAckMessage | null>(null);
   const [spotifyData, setSpotifyData] = useState<SpotifyState | null>(null);
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
-  const [todos, setTodos] = useState<TodoItem[]>([]);
-  const [todoReminders, setTodoReminders] = useState<TodoItem[]>([]);
+  const [payrollChanges, setPayrollChanges] = useState<PayrollChange[]>([]);
   const [connected, setConnected] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryCountRef = useRef(0);
   const appsRef = useRef<AppConfig[]>([]);
-  const todosRef = useRef<TodoItem[]>([]);
-  const pendingTodoRollbacks = useRef(new Map<string, () => void>());
 
   const {
     play: playSound,
@@ -96,11 +77,6 @@ export function useWebSocket(host: string): UseWebSocketReturn {
   useEffect(() => {
     appsRef.current = apps;
   }, [apps]);
-
-  // Keep ref in sync with todos state
-  useEffect(() => {
-    todosRef.current = todos;
-  }, [todos]);
 
   // Recalculate unread counts whenever notifications change
   useEffect(() => {
@@ -178,21 +154,8 @@ export function useWebSocket(host: string): UseWebSocketReturn {
           });
         } else if (data.type === 'calendar') {
           setCalendarEvents(data.events);
-        } else if (data.type === 'todos') {
-          todosRef.current = data.todos;
-          setTodos(data.todos);
-        } else if (data.type === 'todo_ack') {
-          const rollback = data.requestId ? pendingTodoRollbacks.current.get(data.requestId) : undefined;
-          if (data.requestId) pendingTodoRollbacks.current.delete(data.requestId);
-          if (!data.success && rollback) {
-            rollback();
-            console.warn(`Todo action failed: ${data.action} ${data.error || ''}`);
-          }
-        } else if (data.type === 'todo_reminder') {
-          setTodoReminders((prev) =>
-            prev.some((t) => t.id === data.todo.id) ? prev : [...prev, data.todo]
-          );
-          playSound('default');
+        } else if (data.type === 'payroll_changes') {
+          setPayrollChanges(data.changes);
         }
       } catch {
         // ignore malformed messages
@@ -231,21 +194,6 @@ export function useWebSocket(host: string): UseWebSocketReturn {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify(msg));
     }
-  }, []);
-
-  // Send a todo mutation with optimistic update + rollback-on-ack-failure.
-  // On failure the whole previous todo list is restored; on success the
-  // server's full `todos` broadcast supersedes the optimistic state.
-  const sendTodoMutation = useCallback((action: string, payload: Record<string, unknown>, optimistic: () => void) => {
-    const prev = todosRef.current;
-    const requestId = `${action}:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`;
-    pendingTodoRollbacks.current.set(requestId, () => setTodos(prev));
-    sendMessage({ action, requestId, ...payload } as unknown as ClientMessage);
-    optimistic();
-  }, [sendMessage]);
-
-  const dismissReminder = useCallback((id: number) => {
-    setTodoReminders((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
   const markRead = useCallback((id: number) => {
@@ -308,153 +256,19 @@ export function useWebSocket(host: string): UseWebSocketReturn {
     sendMessage({ action: 'spotify', ...command });
   }, [sendMessage]);
 
-  const addTodo = useCallback((text: string) => {
-    sendTodoMutation('todo_add', { text }, () => {
-      const tempId = -Date.now();
-      setTodos((prev) => [
-        ...prev,
-        { id: tempId, text, completed: false, order_index: prev.length, created_at: Date.now() / 1000, due_date: null, priority: 'medium', status: 'inbox', notes: '', scheduled_date: null, scheduled_time: null, reminder_at: null, last_reminded_at: null, source_app: null, source_sender: null, source_url: null, source_notification_id: null, archived_at: null },
-      ]);
-    });
-  }, [sendTodoMutation]);
+  const ackPayroll = useCallback((id: number) => {
+    sendMessage({ action: 'payroll_ack', id });
+    setPayrollChanges((prev) => prev.map((change) => (change.id === id ? { ...change, seen: true } : change)));
+  }, [sendMessage]);
 
-  const toggleTodo = useCallback((id: number) => {
-    sendTodoMutation('todo_toggle', { id }, () => {
-      setTodos((prev) => prev.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t)));
-    });
-  }, [sendTodoMutation]);
+  const ackAllPayroll = useCallback(() => {
+    sendMessage({ action: 'payroll_ack_all' });
+    setPayrollChanges((prev) => prev.map((change) => ({ ...change, seen: true })));
+  }, [sendMessage]);
 
-  const deleteTodo = useCallback((id: number) => {
-    sendTodoMutation('todo_delete', { id }, () => {
-      setTodos((prev) => prev.filter((t) => t.id !== id));
-    });
-  }, [sendTodoMutation]);
+  const openPayroll = useCallback((url: string) => {
+    sendMessage({ action: 'payroll_open', url });
+  }, [sendMessage]);
 
-  const editTodo = useCallback((id: number, text: string) => {
-    sendTodoMutation('todo_edit', { id, text }, () => {
-      setTodos((prev) => prev.map((t) => (t.id === id ? { ...t, text } : t)));
-    });
-  }, [sendTodoMutation]);
-
-  const setPriority = useCallback((id: number, priority: 'high' | 'medium' | 'low') => {
-    sendTodoMutation('todo_priority', { id, priority }, () => {
-      setTodos((prev) => prev.map((t) => (t.id === id ? { ...t, priority } : t)));
-    });
-  }, [sendTodoMutation]);
-
-  const setDueDate = useCallback((id: number, dueDate: string | null) => {
-    sendTodoMutation('todo_date', { id, due_date: dueDate }, () => {
-      setTodos((prev) => prev.map((t) => (t.id === id ? { ...t, due_date: dueDate } : t)));
-    });
-  }, [sendTodoMutation]);
-
-  const setStatus = useCallback((id: number, status: TodoStatus) => {
-    sendTodoMutation('todo_status', { id, status }, () => {
-      setTodos((prev) => prev.map((t) => (t.id === id ? { ...t, status, completed: status === 'completed' } : t)));
-    });
-  }, [sendTodoMutation]);
-
-  const setNotes = useCallback((id: number, notes: string) => {
-    sendTodoMutation('todo_notes', { id, notes }, () => {
-      setTodos((prev) => prev.map((t) => (t.id === id ? { ...t, notes } : t)));
-    });
-  }, [sendTodoMutation]);
-
-  const setSchedule = useCallback((id: number, scheduledDate: string | null, scheduledTime: string | null) => {
-    sendTodoMutation('todo_schedule', { id, scheduled_date: scheduledDate, scheduled_time: scheduledTime }, () => {
-      setTodos((prev) => prev.map((t) => (t.id === id ? { ...t, scheduled_date: scheduledDate, scheduled_time: scheduledTime } : t)));
-    });
-  }, [sendTodoMutation]);
-
-  const setReminder = useCallback((id: number, reminderAt: number | null) => {
-    sendTodoMutation('todo_reminder', { id, reminder_at: reminderAt }, () => {
-      setTodos((prev) => prev.map((t) => (t.id === id ? { ...t, reminder_at: reminderAt, last_reminded_at: null } : t)));
-    });
-  }, [sendTodoMutation]);
-
-  const attachContext = useCallback((id: number, context: { source_app?: string | null; source_sender?: string | null; source_url?: string | null; source_notification_id?: number | null }) => {
-    sendTodoMutation('todo_attach_context', { id, ...context }, () => {
-      setTodos((prev) => prev.map((t) => (t.id === id ? { ...t, ...context } : t)));
-    });
-  }, [sendTodoMutation]);
-
-  const reorderTodo = useCallback((id: number, orderIndex: number) => {
-    sendTodoMutation('todo_reorder', { id, order_index: orderIndex }, () => {
-      setTodos((prev) => prev.map((t) => (t.id === id ? { ...t, order_index: orderIndex } : t)));
-    });
-  }, [sendTodoMutation]);
-
-  // ── Subtask actions ─────────────────────────────────
-
-  const addSubtask = useCallback((todoId: number, text: string) => {
-    sendTodoMutation('subtask_add', { todo_id: todoId, text }, () => {
-      const tempId = -Date.now();
-      setTodos((prev) =>
-        prev.map((t) => {
-          if (t.id !== todoId) return t;
-          const newSubtask = {
-            id: tempId,
-            todo_id: todoId,
-            text,
-            completed: false,
-            order_index: (t.subtasks || []).length,
-            created_at: Date.now() / 1000,
-          };
-          return { ...t, subtasks: [...(t.subtasks || []), newSubtask] };
-        })
-      );
-    });
-  }, [sendTodoMutation]);
-
-  const toggleSubtask = useCallback((id: number) => {
-    sendTodoMutation('subtask_toggle', { id }, () => {
-      setTodos((prev) =>
-        prev.map((t) => ({
-          ...t,
-          subtasks: (t.subtasks || []).map((s) =>
-            s.id === id ? { ...s, completed: !s.completed } : s
-          ),
-        }))
-      );
-    });
-  }, [sendTodoMutation]);
-
-  const editSubtask = useCallback((id: number, text: string) => {
-    sendTodoMutation('subtask_edit', { id, text }, () => {
-      setTodos((prev) =>
-        prev.map((t) => ({
-          ...t,
-          subtasks: (t.subtasks || []).map((s) =>
-            s.id === id ? { ...s, text } : s
-          ),
-        }))
-      );
-    });
-  }, [sendTodoMutation]);
-
-  const deleteSubtask = useCallback((id: number) => {
-    sendTodoMutation('subtask_delete', { id }, () => {
-      setTodos((prev) =>
-        prev.map((t) => ({
-          ...t,
-          subtasks: (t.subtasks || []).filter((s) => s.id !== id),
-        }))
-      );
-    });
-  }, [sendTodoMutation]);
-
-  const reorderSubtask = useCallback((id: number, orderIndex: number) => {
-    sendTodoMutation('subtask_reorder', { id, order_index: orderIndex }, () => {
-      setTodos((prev) =>
-        prev.map((t) => ({
-          ...t,
-          subtasks: (t.subtasks || []).map((s) =>
-            s.id === id ? { ...s, order_index: orderIndex } : s
-          ),
-        }))
-      );
-    });
-  }, [sendTodoMutation]);
-
-  return { apps, tabs, notifications, todos, todoReminders, monitorData, processAck, spotifyData, calendarEvents, connected, soundMuted, manualSoundMuted, toggleSoundMuted, setEventSoundMuted, markRead, deleteNotification, markAllRead, clearRead, focusApp, killProcess, spotifyCommand, switchWorkspace, goToWorkspace, addTodo, toggleTodo, deleteTodo, editTodo, setPriority, setDueDate, setStatus, setNotes, setSchedule, setReminder, attachContext, reorderTodo, addSubtask, toggleSubtask, editSubtask, deleteSubtask, reorderSubtask, dismissReminder };
+  return { apps, tabs, notifications, payrollChanges, monitorData, processAck, spotifyData, calendarEvents, connected, soundMuted, manualSoundMuted, toggleSoundMuted, setEventSoundMuted, markRead, deleteNotification, markAllRead, clearRead, focusApp, killProcess, spotifyCommand, switchWorkspace, goToWorkspace, ackPayroll, ackAllPayroll, openPayroll };
 }

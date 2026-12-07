@@ -79,6 +79,9 @@ _recent: dict[str, float] = {}
 _warned_disabled = False
 _cmd_binary: str | None | bool = False  # False = not resolved yet
 _cmd_slots: asyncio.Semaphore | None = None
+# A key that is present but rejected (expired, wrong scope) must not be paid
+# for on every notification: once the API refuses, the CLI answers instead.
+_api_unusable = False
 
 
 @dataclass(frozen=True)
@@ -99,7 +102,7 @@ def transport() -> str | None:
         return None
     if forced in MODEL_BY_TRANSPORT:
         return forced
-    if commandcode_api_key():
+    if commandcode_api_key() and not _api_unusable:
         return "commandcode-api"
     if cmd_binary() is not None:
         return "commandcode"
@@ -189,9 +192,19 @@ def _state(notification: Notification, app, now: datetime.datetime) -> dict:
 
 async def _ask(state: dict) -> tuple[float | None, float | None, str | None]:
     """Return (needs_me, urgency, model) or Nones when the call did not land."""
+    global _api_unusable
     kind = transport()
     if kind == "commandcode-api":
-        body = await _ask_commandcode_api(state)
+        try:
+            body = await _ask_commandcode_api(state)
+        except Exception as error:
+            # Keep the classification: the CLI login is a valid transport of
+            # its own, and ranking must not be lost to a stale key.
+            _api_unusable = True
+            logger.warning(f"Provider API refused ({error}); using the CLI from here")
+            if cmd_binary() is None:
+                raise
+            body = await _ask_commandcode(state)
     else:
         body = await _ask_commandcode(state)
     if body is None:

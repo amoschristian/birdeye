@@ -19,6 +19,7 @@ from cal_listener import calendar_listener
 import jev
 from notif_importance import classify_importance
 import state
+from payroll_tracker import payroll_tracker
 from ws import router as ws_router
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(name)s: %(message)s")
@@ -227,20 +228,8 @@ async def lifespan(app: FastAPI):
 
     calendar_bridge_task = asyncio.create_task(_bridge_calendar())
 
-    # Bridge todo reminders to dashboards (30s poll, restart-safe)
-    async def _bridge_todo_reminders():
-        while not _shutting_down:
-            try:
-                from ws import broadcast_todo_reminder
-                due = db.db.get_due_reminders()
-                for t in due:
-                    await broadcast_todo_reminder(t)
-                    db.db.mark_reminded(t.id)
-            except Exception as e:
-                logger.warning(f"todo reminder worker error: {e}")
-            await asyncio.sleep(30)
-
-    todo_reminder_task = asyncio.create_task(_bridge_todo_reminders())
+    # Watch pull requests for payroll changes (polls Bitbucket, broadcasts)
+    await payroll_tracker.start()
 
     # Send initial calendar state to new dashboards
     from ws import broadcast_calendar
@@ -276,11 +265,7 @@ async def lifespan(app: FastAPI):
     except asyncio.CancelledError:
         pass
 
-    todo_reminder_task.cancel()
-    try:
-        await todo_reminder_task
-    except asyncio.CancelledError:
-        pass
+    await payroll_tracker.stop()
 
     await system_monitor.stop()
     await spotify_listener.stop()
