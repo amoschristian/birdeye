@@ -322,6 +322,9 @@ class PayrollTracker:
         paths = await self._changed_paths(client, repo, pr["id"])
         verdict = judge(pr, paths, rules)
 
+        # Recorded whether the model says yes or no: the rejected probabilities
+        # are what would justify moving jevThreshold, and they cost the call anyway.
+        probability: float | None = None
         if not verdict.payroll and rules.jev:
             probability = await ask_jev(pr, paths)
             if probability is not None and probability >= rules.jevThreshold:
@@ -329,7 +332,7 @@ class PayrollTracker:
 
         db.record_payroll_check(
             repo=repo, pr_id=pr["id"], source_commit=commit,
-            payroll=verdict.payroll, jev_payroll=verdict.jev_payroll,
+            payroll=verdict.payroll, jev_payroll=probability,
         )
         if not verdict.payroll:
             # A force-push can take payroll files back out of a PR that was on
