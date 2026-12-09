@@ -1,8 +1,6 @@
 const APP_BRAND_COLORS: Record<string, string> = {
   "discord-work": "#7c83ff",
-  "discord-personal": "#7c83ff",
   "google-chat": "#4fc3a1",
-  whatsapp: "#63d69b",
   calendar: "#ffb65c",
 };
 

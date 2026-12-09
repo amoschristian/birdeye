@@ -98,18 +98,19 @@ server/
 ├── wm.py                  # focus_browser() + focus_window_by_class()
 ├── config.json            # app registry with type/icon/windowClass fields
 ├── config_loader.py       # AppConfig dataclass + Config loader
-├── db.py                  # SQLite persistence (notifications, decisions, payroll_changes, payroll_checks)
+├── db.py                  # SQLite persistence (notifications, decisions, payroll_changes, payroll_checks, error_events, mail_sync)
 ├── dbus_listener.py       # D-Bus notification listener thread (filters browsers)
 ├── monitor.py             # SystemMonitor — psutil CPU/RAM/Disk/Network polling (2s)
 ├── spotify.py             # SpotifyListener — MPRIS D-Bus track info + controls
 ├── cal_listener.py        # CalendarListener — D-Bus calendar event listener
 ├── notif_banner.py        # GNOME gsettings banner suppress/restore
 ├── payroll_tracker.py     # Bitbucket PR poller + payroll classifier
+├── mail_errors.py         # IMAP error-mail ingest + Django/Sentry parsers + analytics
 └── requirements.txt       # fastapi, uvicorn, websockets, dbus-python, psutil
 
 dashboard/
 ├── public/
-│   ├── icons/             # app icons (discord.png, google-chat.png, telegram.png, whatsapp.png)
+│   ├── icons/             # app icons (discord.png, google-chat.png)
 │   └── sounds/            # place default.mp3 here
 ├── src/
 │   ├── App.tsx            # main layout: status bar, channel sidebar, telemetry feed, DO FIRST panel, bottom bar
@@ -146,31 +147,35 @@ docs/                      # historical implementation plans (all fully implemen
 | Discord Work | browser | work | Title parse `(@N)` | Extension tab focus |
 | Google Chat | browser | work | Content script MutationObserver | Extension tab focus |
 | Calendar | native | work | D-Bus notifications | — (strip only) |
-| WhatsApp | browser | personal | Title parse | Extension tab focus |
-| Discord Personal | native | personal | D-Bus notifications | wmctrl by window class |
 
-Calendar is hidden from the channel sidebar — upcoming events appear in the calendar ticker strip instead.
+Only work conversations are tracked now. WhatsApp and Discord Personal were
+removed from `server/config.json`, the extension provider registry and the host
+permissions. Calendar is hidden from the channel sidebar — upcoming events
+appear in the calendar ticker strip instead.
 
 ## Dashboard layout
 
+The cockpit is a 1024×600 grid: status bar (64px), screens (1fr), dock (104px).
+
 ```
 ┌──────────────────────────────────────────────────────┐
-│ 14:22  SUN 27 JUL  ● ONLINE  HOME/PAYROLL  WORKSP   │ 56px status bar
-├────────┬─────────────────────────────┬──────────────┤
-│ CHAN-  │ ACTIVE/ALL  READ ALL/CLEAR  │ ● PAYROLL    │
-│ NELS   │─────────────────────────────│              │
-│ 88px   │ Notifications (full height) │ #12000 Team… │ 224px
-│        │                             │ #11995 MY…   │
-│ [ALL]  │ DISCORD — general     2m    │              │
-│ [DISC] │   Alice: "check this"       │              │
-│ [GCht] │                             │              │
-│ [TELE] │ GOOGLE CHAT — team   12m    │              │
-│ [WHAT] │   Design review notes       │              │
-├────────┴─────────────────────────────┴──────────────┤
-│ ▒ corgi patrol overlay (transparent, no layout space)│ 66px
-│ ♪ Song — Artist                          CPU ██ RAM  │ 56px bottom bar
+│ 14:22  CPU · RAM · DISK · NET        NEXT  13:00 Busy│ 64px status bar
+├───────────────────────────┬──────────────────────────┤
+│ DISCORD WORK              │ ● PAYROLL           4    │
+│   0 unread · All quiet    │  PRODUCT-7496 …          │
+│                           │──────────────────────────│
+│ GOOGLE CHAT               │ ● PAYROLL ERRORS   23    │
+│   0 unread · All quiet    │  /payroll/…  TypeError 4 │
+├───────────────────────────┴──────────────────────────┤
+│ HOME  CI/CD  FLIGHT PLAN  PAYROLL  ERRORS  MEDIA     │ 104px dock
 └──────────────────────────────────────────────────────┘
 ```
+
+Home is split 50/50: the two work conversation cards on the left, open payroll
+changes above payroll-scoped errors on the right. Both right-hand lists scroll.
+Tapping an error opens its occurrence list, then the individual occurrence — the
+same detail screens the Errors board uses. Screens: Home, Traffic, Rooms,
+Flight plan, Payroll (+ ticket detail), Errors (+ group + occurrence detail).
 
 ## Provider system
 
@@ -212,6 +217,8 @@ Dashboard→Server:
 - `{action:'payroll_ack', id}` — acknowledge one tracked payroll change
 - `{action:'payroll_ack_all'}` — acknowledge every unacknowledged change
 - `{action:'payroll_open', url}` — open a pull request in the desktop browser (bitbucket.org URLs only)
+- `{action:'errors_refresh'}` — read both error labels now; answers with `{type:'errors_refreshed', new}`
+- `{action:'error_group', key, days}` — occurrences of one group in the window; answers with `{type:'error_group', key, days, events}`
 
 Server→Dashboard:
 - `{type:'state', tabs, notifications, apps}` — full snapshot on connect
@@ -222,13 +229,23 @@ Server→Dashboard:
 - `{type:'spotify', available, playing, title, artist, album, artUrl, duration, position}` — Spotify state
 - `{type:'calendar', events}` — upcoming calendar events
 - `{type:'payroll_changes', changes}` — tracked payroll pull requests
+- `{type:'errors', groups, summary, status}` — error groups + per-window counts + severity/daily summary
 - `{type:'workspace_ack', workspace, success}` — workspace switch result
 
 ## D-Bus notification flow
 
 1. `dbus_listener.py` subscribes to `org.freedesktop.Notifications.Notify` signal
-2. Filters out browser-sourced notifications by checking `desktop-entry` hint
-3. Matches remaining notifications to apps in `config.json` via `app_name` → windowClass → matchKeywords
+   and forwards every call (browser-sourced ones are logged, not dropped: a
+   browser notification is how Google Chat and Discord web report unread).
+2. `main.resolve_notification_app` maps a notification to a configured app on
+   evidence only, in this order: the app's own name, its window class, the origin
+   domain Chromium puts on the first body line, a configured `matchKeywords`
+   entry, then the sender appearing in a tracked tab's title.
+3. **No guessing.** There is deliberately no "attribute it to the most recently
+   active browser app" fallback: that is what filed WhatsApp Web and
+   personal-Discord notifications under whichever work app was busiest. An
+   unmatched notification is dropped with a log line, which is the correct
+   outcome for a source the panel does not track.
 4. Persists to SQLite and broadcasts to all dashboards
 5. On startup, `notif_banner.py` runs `gsettings set show-banners false` to suppress native popups; restores on shutdown
 
@@ -342,6 +359,84 @@ the ones that touch payroll.
   timer pass waits rather than stacking a second run.
 - Only pull requests are watched, not pipeline builds: an open PR against
   `release` is the cheapest signal that a payroll change is on its way in.
+
+## Error analytics
+
+The Errors dock screen replaces the old Processes screen. It answers "what is
+breaking, where, and how often" from the two error-mail labels, not from the
+inbox.
+
+- `server/mail_errors.py` reads `Ops/Django` and `Ops/Sentry` over IMAP
+  (`imaplib`, not the Himalaya CLI: a backfill is thousands of messages and
+  per-message CLI runs cannot be split reliably). The password is the app
+  password Himalaya already uses — `~/.config/himalaya/.app-password-hreasily`,
+  read at poll time, never logged. Config lives under `mailErrors` in
+  `server/config.json`.
+- The two labels are disjoint (no shared Message-ID in a 300-message sample):
+  `Ops/Django` is the technical-500 relay plus AWS CodePipeline SNS mail;
+  `Ops/Sentry` is Sentry issue alerts. Both are read.
+- **No model calls.** Severity and endpoint are parseable exactly, and at
+  ~40–170 mails/day a model would cost more than it explains. Severity comes
+  from the relay's level (`ERROR`/`WARNING`/`CRITICAL`) or Sentry's `level` tag
+  (`fatal` → `critical`). The endpoint comes from `Request URL` (Django) or the
+  `transaction` tag / `url` tag / first Sentry frame. Environment comes from the
+  request host, the `Server Name` line, or — for a logged error, which has
+  neither — the relay's `From` address (`hregpro@` = prod, `hregpro-uat@` = uat).
+- **Grouping key is `source|endpoint|exception type`**, so thousands of
+  `InterfaceError at /payroll/rest-api/payslips/` mails are one row with a
+  count. Endpoints are normalised: numeric segments → `:id`, uuids → `:uuid`,
+  long hex/base64 tokens → `:hash`/`:token`, so a detail route does not create
+  one group per id.
+- Every event carries a **payroll flag**, set at ingest: the endpoint, culprit
+  or stack names payroll code (`payroll`, `payslip`, `payitem`, `pay_item`,
+  `pay-item`, `perquisite`, `remuneration`, `statutory`). The Home panel shows
+  only flagged groups; the Errors board keeps the full set so an infrastructure
+  error is not hidden. A frontend error is flagged when its culprit path is in
+  `src/modules/Payroll/…`, even though its endpoint is `/frontend-static`.
+- **Mail with no exception class** (`logging.error(..., exc_info=True)`, which
+  mails `[Django] ERROR: <message>` and a traceback of `None`) is grouped by a
+  normalised message signature (`_signature`: numbers → `:n`, long quoted blobs
+  collapsed). A logged 500 with no type falls back to the view named in
+  `Raised during:` rather than lumping everything into one `Error` bucket.
+- Noise is skipped, not counted: AWS SNS pipeline state changes, Sentry weekly
+  reports and Sentry digests (`… - 2 new alerts since …`). Roughly 15–20% of
+  the labels is this noise.
+- `mailErrors.ignoreSubjects` is a list of subject substrings the relay should
+  never enter the board for — the canonical case is a bare
+  `logger.error("<message>")` mail that has no stack and no request, so there is
+  nothing to group and nothing to act on ("Category is not valid." is one).
+  A matching mail is skipped at ingest, and the same phrase is deleted from
+  `error_events` at startup, so switching a rule on also clears the history it
+  was already collected into. Switching it off does not bring those rows back.
+- Django and Sentry rows for the same underlying error stay **separate groups**
+  (different source chip). Merging would double-count one incident as two
+  occurrences.
+- Storage: `error_events`, one row per mail, unique on `Message-ID`, with a
+  truncated traceback (`MAX_TRACEBACK_CHARS`, and Django's trailing
+  request/settings dump is cut). Retention 180 days. `mail_sync` stores each
+  folder's `UIDVALIDITY` and `last_uid`: Gmail renumbers UIDs when UIDVALIDITY
+  changes, and a stale `last_uid` would silently skip mail, so a changed value
+  re-reads the window.
+- The poll runs in a worker thread with **its own** `Database()` connection
+  (`sqlite3` connections are thread-bound; the shared `db` singleton belongs to
+  the event loop). Defaults: 600s interval, 14-day first backfill (~0.1s per
+  message, oldest first), 30-day window on the board.
+- Payload: `errors` carries the groups (capped at 150) with `count_24h`/`count_7d`/
+  `count_30d` in one message, so switching range costs no round trip. Counts
+  and severity totals are derived at read time (`db.get_error_groups`,
+  `db.get_error_summary`) — no counters that can drift.
+- Occurrences are fetched on demand (`error_group`), not shipped in the bundle.
+  The board is two columns: analytics on the left (total, rate, severity split,
+  daily sparkline with the peak day) and the group list on the right. The list
+  and the occurrence list both **scroll — no pager** — so nothing hides behind a
+  "next" tap. Screens: `ErrorsScreen` (board), `ErrorDetailScreen`
+  (occurrences in the selected window), `ErrorEventScreen` (message, request,
+  culprit, stack, tags).
+- Sentry alert mail carries **no event count** — it is an alert, not a digest.
+  For Sentry rows "occurrences" means alerts received; Django rows are one per
+  error mail, so their counts are exact.
+- `errors_refresh` polls both folders now and reports how many new rows landed;
+  the dock badge counts `critical` errors in the last 24h only.
 
 ## Attention ranking (Jev)
 

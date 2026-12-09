@@ -98,7 +98,9 @@ export type ServerMessage =
   | ServerCalendarMessage
   | ServerPayrollChangesMessage
   | ServerPayrollRefreshedMessage
-  | ServerProcessAckMessage;
+  | ServerErrorsMessage
+  | ServerErrorsRefreshedMessage
+  | ServerErrorGroupMessage;
 
 export interface ClientFocusAction {
   action: 'focus';
@@ -133,7 +135,7 @@ export interface ServerWorkspaceAckMessage {
   success: boolean;
 }
 
-export type ClientMessage = ClientFocusAction | ClientMarkReadAction | ClientNotificationDeleteAction | ClientClearReadAction | ClientMarkAllReadAction | ClientSwitchWorkspaceAction | ClientSpotifyAction | ClientPayrollRefreshAction | ClientPayrollAckAction | ClientPayrollAckAllAction | ClientPayrollOpenAction | ClientKillProcessAction;
+export type ClientMessage = ClientFocusAction | ClientMarkReadAction | ClientNotificationDeleteAction | ClientClearReadAction | ClientMarkAllReadAction | ClientSwitchWorkspaceAction | ClientSpotifyAction | ClientPayrollRefreshAction | ClientPayrollAckAction | ClientPayrollAckAllAction | ClientPayrollOpenAction | ClientErrorsRefreshAction | ClientErrorGroupAction;
 
 // ── Monitor types ─────────────────────────────────────────────────
 
@@ -153,16 +155,7 @@ export interface MonitorData {
     dl: number;
     ul: number;
   };
-  processes: ProcessInfo[];
   ts: number;
-}
-
-export interface ProcessInfo {
-  pid: number;
-  name: string;
-  cpu: number;
-  mem: number;
-  user: string;
 }
 
 export interface ServerMonitorMessage {
@@ -171,15 +164,7 @@ export interface ServerMonitorMessage {
   ram: { used: number; total: number; percent: number };
   disk: { used: number; total: number; percent: number };
   net: { dl: number; ul: number };
-  processes: ProcessInfo[];
   ts: number;
-}
-
-export interface ServerProcessAckMessage {
-  type: 'process_ack';
-  pid: number;
-  success: boolean;
-  error: string | null;
 }
 
 // ── Spotify types ─────────────────────────────────────────────────
@@ -226,9 +211,10 @@ export interface ClientSpotifyAction {
   value?: boolean | SpotifyLoopMode;
 }
 
-export interface ClientKillProcessAction {
-  action: 'kill_process';
-  pid: number;
+export interface ClientErrorGroupAction {
+  action: 'error_group';
+  key: string;
+  days: number;
 }
 
 // ── Calendar types ────────────────────────────────────────────────
@@ -296,4 +282,84 @@ export interface ClientPayrollAckAllAction {
 export interface ClientPayrollOpenAction {
   action: 'payroll_open';
   url: string;
+}
+
+// ── Error analytics ───────────────────────────────────────────────
+
+export type ErrorSeverity = 'critical' | 'error' | 'warning' | 'info';
+
+/** One `source|endpoint|exception` bucket, with counts per lookback window. */
+export interface ErrorGroup {
+  key: string;
+  source: 'django' | 'sentry';
+  endpoint: string;
+  exception_type: string;
+  severity: ErrorSeverity;
+  payroll: boolean;
+  count_24h: number;
+  count_7d: number;
+  count_30d: number;
+  first_seen: number;
+  last_seen: number;
+  environments: string[];
+  short_ids: string[];
+  sample_value: string;
+  sample_culprit: string;
+}
+
+export interface ErrorSummary {
+  totals: Record<'24h' | '7d' | '30d', number>;
+  severity: Record<'24h' | '7d' | '30d', Partial<Record<ErrorSeverity, number>>>;
+  daily: { day: number; count: number }[];
+  groups: Record<'24h' | '7d' | '30d', number>;
+}
+
+export interface ErrorStatus {
+  syncing: boolean;
+  last_poll_at: number;
+  last_new: number;
+  error: string;
+  range_days: number;
+}
+
+export interface ErrorEvent {
+  id: number;
+  source: 'django' | 'sentry';
+  occurred_at: number;
+  received_at: number;
+  environment: string;
+  endpoint: string;
+  http_method: string;
+  exception_type: string;
+  exception_value: string;
+  severity: ErrorSeverity;
+  short_id: string;
+  issue_url: string;
+  culprit: string;
+  traceback: string;
+  request_url: string;
+  tags: string; // JSON object as stored
+}
+
+export interface ServerErrorsMessage {
+  type: 'errors';
+  groups: ErrorGroup[];
+  summary: ErrorSummary;
+  status: ErrorStatus;
+}
+
+export interface ServerErrorsRefreshedMessage {
+  type: 'errors_refreshed';
+  new: number;
+}
+
+export interface ServerErrorGroupMessage {
+  type: 'error_group';
+  key: string;
+  days: number;
+  events: ErrorEvent[];
+}
+
+export interface ClientErrorsRefreshAction {
+  action: 'errors_refresh';
 }

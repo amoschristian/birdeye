@@ -33,9 +33,3 @@ const googleChatProvider = {
   name: 'Google Chat',
   urlPattern: 'chat.google.com',
 };
-
-const whatsappProvider = {
-  id: 'whatsapp',
-  name: 'WhatsApp',
-  urlPattern: 'web.whatsapp.com',
-};

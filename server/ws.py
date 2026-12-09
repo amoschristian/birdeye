@@ -14,6 +14,7 @@ from spotify import spotify_listener
 from cal_listener import calendar_listener
 import jev
 import payroll_tracker
+import mail_errors
 from notif_importance import classify_importance
 
 logger = logging.getLogger(__name__)
@@ -152,6 +153,24 @@ async def broadcast_payroll_changes():
     await _broadcast(_dashboard_conns, {"type": "payroll_changes", "changes": changes})
 
 
+async def broadcast_errors():
+    """Broadcast the error board: groups with per-window counts + summary."""
+    if not _dashboard_conns:
+        return
+    await _broadcast(_dashboard_conns, mail_errors.mail_errors.payload())
+
+
+async def _refresh_errors(websocket: WebSocket):
+    """Poll both folders now and tell the dashboard that asked how many landed."""
+    try:
+        new = await mail_errors.mail_errors.refresh()
+    except Exception as error:
+        logger.warning(f"error refresh failed: {error}")
+        new = 0
+    await _send(websocket, {"type": "errors_refreshed", "new": new})
+    await broadcast_errors()
+
+
 # ── Extension WebSocket ────────────────────────────────────────────
 
 
@@ -190,6 +209,10 @@ async def ws_extension(websocket: WebSocket):
                 if notification:
                     jev.start(notification, config.get(app_id))
             elif msg_type == "update":
+                # A tab for an app that is no longer configured (an un-reloaded
+                # extension still reporting WhatsApp) must not become ghost state.
+                if config.get(data.get("appId", "")) is None:
+                    continue
                 state.update_tab(data)
                 await broadcast_tabs()
             elif msg_type == "remove":
@@ -239,6 +262,7 @@ async def ws_dashboard(websocket: WebSocket):
     await broadcast_spotify()
     await broadcast_calendar()
     await broadcast_payroll_changes()
+    await broadcast_errors()
 
     try:
         while True:
@@ -319,20 +343,6 @@ async def ws_dashboard(websocket: WebSocket):
                         command, data.get("position_ms"), data.get("value")
                     )
 
-            elif action == "kill_process":
-                pid = data.get("pid")
-                success, error = await asyncio.to_thread(
-                    system_monitor.kill_process, pid
-                )
-                await _send(websocket, {
-                    "type": "process_ack",
-                    "pid": pid,
-                    "success": success,
-                    "error": error,
-                })
-                if success:
-                    await broadcast_monitor()
-
             elif action == "payroll_refresh":
                 # The poll can take seconds on a cold cache, so it runs in its
                 # own task and answers when it is done instead of holding this
@@ -364,6 +374,18 @@ async def ws_dashboard(websocket: WebSocket):
                         None,
                     )
                     await asyncio.to_thread(wm.open_url, url, title)
+
+            elif action == "errors_refresh":
+                # A backfill can take minutes, so the poll runs off the receive
+                # loop and answers when it is done; progressive broadcasts keep
+                # the board filling in meanwhile.
+                asyncio.create_task(_refresh_errors(websocket))
+
+            elif action == "error_group":
+                key = str(data.get("key") or "")
+                if key:
+                    days = int(data.get("days") or 7)
+                    await _send(websocket, mail_errors.mail_errors.group_payload(key, days))
 
             elif action == "focus":
                 app_id = data.get("appId", "")

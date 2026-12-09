@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useWebSocket } from '../hooks/useWebSocket';
-import type { Notification, PayrollChange } from '../types';
+import type { ErrorEvent, ErrorGroup, Notification, PayrollChange } from '../types';
 import {
   appOf,
   isPriority,
   sortByAttention,
   unreadInConversation,
   type GroupFilter,
-  type ProcessSort,
 } from './helpers';
 import { Dock, type Screen } from './components/Dock';
 import { HomeScreen } from './components/HomeScreen';
@@ -17,18 +16,14 @@ import { roomGroupCounts, type RoomGroupCount } from '../utils/rooms';
 import { PayrollScreen } from './components/PayrollScreen';
 import { PayrollDetailScreen } from './components/PayrollDetailScreen';
 import { groupPayroll, unseenGroups, type PayrollGroup } from '../utils/payrollGroups';
-import { ProcessesScreen } from './components/ProcessesScreen';
+import { ErrorsScreen } from './components/ErrorsScreen';
+import { ErrorDetailScreen } from './components/ErrorDetailScreen';
+import { ErrorEventScreen } from './components/ErrorEventScreen';
+import { RANGE_DAYS, severityTotals, type ErrorRange } from '../utils/errors';
 import { CalendarScreen } from './components/CalendarScreen';
 import { StatusBar, type Condition } from './components/StatusBar';
 import { MediaDrawer } from './components/MediaDrawer';
 import { Toast } from './components/Toast';
-
-const KILL_ERRORS: Record<string, string> = {
-  not_permitted: 'Not permitted',
-  not_in_snapshot: 'Process no longer listed',
-  invalid_pid: 'Invalid process',
-  failed: 'Could not terminate',
-};
 
 function useViewportScale() {
   const [scale, setScale] = useState(1);
@@ -51,6 +46,14 @@ export function CockpitApp() {
     payrollRefreshing,
     payrollRefresh,
     refreshPayroll,
+    errorGroups,
+    errorSummary,
+    errorStatus,
+    errorsRefreshing,
+    errorsRefresh,
+    refreshErrors,
+    errorEvents,
+    requestErrorGroup,
     monitorData,
     spotifyData,
     calendarEvents,
@@ -63,9 +66,7 @@ export function CockpitApp() {
     ackPayroll,
     ackAllPayroll,
     openPayroll,
-    killProcess,
     spotifyCommand,
-    processAck,
   } = useWebSocket(window.location.host);
 
   const [screen, setScreen] = useState<Screen>('home');
@@ -76,15 +77,13 @@ export function CockpitApp() {
   const [payrollPage, setPayrollPage] = useState(0);
   const [selectedTicket, setSelectedTicket] = useState<string | null>(null);
   const [planPage, setPlanPage] = useState(0);
-  const [procPage, setProcPage] = useState(0);
-  const [sort, setSort] = useState<ProcessSort>('cpu');
+  const [errorRange, setErrorRange] = useState<ErrorRange>('30d');
+  const [selectedErrorGroup, setSelectedErrorGroup] = useState<ErrorGroup | null>(null);
+  const [selectedErrorEvent, setSelectedErrorEvent] = useState<ErrorEvent | null>(null);
   const [mediaOpen, setMediaOpen] = useState(false);
-  const [armedPid, setArmedPid] = useState<number | null>(null);
-  const [killedPids, setKilledPids] = useState<Set<number>>(new Set());
   const [toast, setToast] = useState<string | null>(null);
 
   const toastTimer = useRef<number | null>(null);
-  const armTimer = useRef<number | null>(null);
   const scale = useViewportScale();
 
   const showToast = useCallback((message: string) => {
@@ -96,7 +95,6 @@ export function CockpitApp() {
   useEffect(() => {
     return () => {
       if (toastTimer.current) clearTimeout(toastTimer.current);
-      if (armTimer.current) clearTimeout(armTimer.current);
     };
   }, []);
 
@@ -111,16 +109,14 @@ export function CockpitApp() {
   }, [payrollRefresh, showToast]);
 
   useEffect(() => {
-    if (!processAck) return;
-
-    if (processAck.success) {
-      setKilledPids((current) => new Set(current).add(processAck.pid));
-      showToast('Process terminated');
-    } else {
-      showToast(KILL_ERRORS[processAck.error ?? ''] ?? 'Could not terminate');
-    }
-    setArmedPid(null);
-  }, [processAck, showToast]);
+    if (!errorsRefresh) return;
+    const { updated } = errorsRefresh;
+    showToast(
+      updated === 0
+        ? 'No new error mail'
+        : `${updated} new error${updated === 1 ? '' : 's'} read`
+    );
+  }, [errorsRefresh, showToast]);
 
   const unread = useMemo(
     () => notifications.filter((notification) => !notification.is_read),
@@ -142,13 +138,23 @@ export function CockpitApp() {
   // One row per ticket: yuvohub and yuvo-web carry the same PRODUCT-####.
   const payrollGroups = useMemo(() => groupPayroll(payrollChanges), [payrollChanges]);
   const payrollCount = useMemo(() => unseenGroups(payrollGroups).length, [payrollGroups]);
+  // The home panel is payroll-scoped; the Errors screen keeps the full board.
+  const payrollErrorGroups = useMemo(
+    () => errorGroups.filter((group) => group.payroll),
+    [errorGroups]
+  );
   const selectedGroup =
     selectedTicket === null ? null : payrollGroups.find((group) => group.key === selectedTicket) ?? null;
   const planCount = useMemo(() => {
     const now = Date.now() / 1000;
     return calendarEvents.filter((event) => event.end > now).length;
   }, [calendarEvents]);
-  const processes = monitorData?.processes ?? [];
+  // Criticals in the last day are the only errors worth a dock badge; a warning
+  // that fires hourly is noise, not attention.
+  const errorCount = useMemo(
+    () => severityTotals(errorSummary, '24h').critical,
+    [errorSummary]
+  );
 
   const markConversationRead = (notification: Notification): number => {
     const siblings = unreadInConversation(notifications, notification);
@@ -205,22 +211,6 @@ export function CockpitApp() {
     setScreen('traffic');
   };
 
-  const handleKill = (pid: number) => {
-    if (killedPids.has(pid)) return;
-
-    if (armedPid !== pid) {
-      setArmedPid(pid);
-      if (armTimer.current) clearTimeout(armTimer.current);
-      armTimer.current = window.setTimeout(() => {
-        setArmedPid((current) => (current === pid ? null : current));
-      }, 3000);
-      return;
-    }
-
-    setArmedPid(null);
-    killProcess(pid);
-  };
-
   // A ticket usually spans two repositories, so the row opens the ticket and
   // the detail screen opens whichever pull request the user picks.
   const handleSelectTicket = (group: PayrollGroup) => {
@@ -252,7 +242,38 @@ export function CockpitApp() {
     setAppFilter(null);
     setMediaOpen(false);
     if (next !== 'payroll') setSelectedTicket(null);
+    if (next !== 'errors') {
+      setSelectedErrorGroup(null);
+      setSelectedErrorEvent(null);
+    }
     setScreen(next);
+  };
+
+  const handleErrorRange = (next: ErrorRange) => {
+    setErrorRange(next);
+    if (selectedErrorGroup) {
+      requestErrorGroup(selectedErrorGroup.key, RANGE_DAYS[next]);
+    }
+  };
+
+  // Opening a group asks the server for its occurrences inside the current
+  // window: the bundle carries the counts, not thousands of rows.
+  const handleSelectErrorGroup = (group: ErrorGroup) => {
+    setSelectedErrorGroup(group);
+    setSelectedErrorEvent(null);
+    requestErrorGroup(group.key, RANGE_DAYS[errorRange]);
+  };
+
+  const handleCloseErrorGroup = () => {
+    setSelectedErrorGroup(null);
+    setSelectedErrorEvent(null);
+  };
+
+  // A payroll error on the home panel opens the same detail the Errors board
+  // uses: the board is the canonical view, home is a shortcut into it.
+  const handleHomeError = (group: ErrorGroup) => {
+    setScreen('errors');
+    handleSelectErrorGroup(group);
   };
 
   return (
@@ -276,9 +297,12 @@ export function CockpitApp() {
               apps={apps}
               notifications={notifications}
               payrollGroups={payrollGroups}
+              payrollErrors={payrollErrorGroups}
               onOpenChannel={handleOpenChannel}
               onOpenPayroll={() => setScreen('payroll')}
               onOpenChange={handleSelectTicket}
+              onOpenErrors={() => setScreen('errors')}
+              onOpenError={handleHomeError}
             />
           )}
 
@@ -346,21 +370,34 @@ export function CockpitApp() {
               />
             ))}
 
-          {screen === 'processes' && (
-            <ProcessesScreen
-              processes={processes}
-              sort={sort}
-              onSort={(next) => {
-                setSort(next);
-                setProcPage(0);
-              }}
-              page={procPage}
-              onPage={setProcPage}
-              armedPid={armedPid}
-              killedPids={killedPids}
-              onKill={handleKill}
-            />
-          )}
+          {screen === 'errors' &&
+            (selectedErrorEvent ? (
+              <ErrorEventScreen
+                key={selectedErrorEvent.id}
+                event={selectedErrorEvent}
+                onBack={() => setSelectedErrorEvent(null)}
+              />
+            ) : selectedErrorGroup ? (
+              <ErrorDetailScreen
+                key={selectedErrorGroup.key}
+                group={selectedErrorGroup}
+                events={errorEvents[selectedErrorGroup.key] ?? null}
+                range={errorRange}
+                onBack={handleCloseErrorGroup}
+                onSelectEvent={setSelectedErrorEvent}
+              />
+            ) : (
+              <ErrorsScreen
+                groups={errorGroups}
+                summary={errorSummary}
+                status={errorStatus}
+                range={errorRange}
+                onRange={handleErrorRange}
+                refreshing={errorsRefreshing}
+                onRefresh={refreshErrors}
+                onSelect={handleSelectErrorGroup}
+              />
+            ))}
         </main>
 
         <MediaDrawer
@@ -375,6 +412,7 @@ export function CockpitApp() {
           onSelect={handleSelectScreen}
           planCount={planCount}
           payrollCount={payrollCount}
+          errorCount={errorCount}
           hasRooms={rooms.length > 0}
           roomCount={roomCount}
           muted={soundMuted}

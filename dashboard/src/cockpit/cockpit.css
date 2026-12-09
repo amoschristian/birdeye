@@ -365,22 +365,40 @@
 
   /* ── Home channels ────────────────────────────────────────── */
 
+  /* Half conversations, half payroll: two channel cards on the left, open
+     pull requests above payroll errors on the right. */
   .home {
     flex: 1;
     min-height: 0;
-    display: flex;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
     gap: 10px;
   }
 
   .channels {
-    flex: 1;
     min-width: 0;
     min-height: 0;
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1fr;
     grid-template-rows: 1fr 1fr;
     gap: 10px;
   }
+
+  .home__side {
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .home__side .aside {
+    width: auto;
+    flex: 1 1 0;
+  }
+
+  .home__side .aside--errors { flex: 1 1 0; }
+
 
   .aside {
     width: 300px;
@@ -448,8 +466,15 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
+    overflow-y: auto;
     padding: 2px 6px;
+  }
+
+  .aside__list::-webkit-scrollbar { width: 6px; }
+  .aside__list::-webkit-scrollbar-track { background: transparent; }
+  .aside__list::-webkit-scrollbar-thumb {
+    background: var(--edge-hi);
+    border-radius: 3px;
   }
 
   .aside__list .empty { flex: 1; }
@@ -1755,4 +1780,519 @@
       animation: none !important;
       transform: none !important;
     }
+  }
+
+  /* ── Error analytics ──────────────────────────────────────── */
+
+  /* Analytics on the left, the list on the right. The list scrolls: there is
+     no pager, so nothing hides behind a "next" tap on the panel. */
+  .err-layout {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 300px minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .err-side {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    overflow: hidden;
+  }
+
+  .err-panel {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 7px 12px;
+    background: var(--panel);
+    border: 1px solid var(--edge);
+    border-top-color: var(--edge-hi);
+    border-bottom: 2px solid var(--edge-low);
+    border-radius: 4px;
+  }
+
+  .err-panel__title {
+    font-size: 11px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--faint);
+  }
+
+  .err-panel__note {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--faint);
+  }
+
+  .err-total {
+    gap: 0;
+    padding: 8px 12px 9px;
+  }
+
+  .err-total__value {
+    font-family: var(--mono);
+    font-size: 34px;
+    line-height: 1;
+    color: var(--amber);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .err-total__label {
+    margin-top: 3px;
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--faint);
+  }
+
+  .err-total__rate {
+    margin-top: 2px;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--cyan);
+  }
+
+  .sevlist {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .sevrow {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--dim);
+  }
+
+  .sevrow.is-zero { opacity: 0.5; }
+
+  .sevrow__label {
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+
+  .sevrow__count {
+    margin-left: auto;
+    font-weight: 500;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sevrow.is-zero .sevrow__count { color: var(--faint); }
+
+  .spark {
+    display: flex;
+    align-items: flex-end;
+    gap: 2px;
+  }
+
+  .spark--wide {
+    width: 100%;
+    height: 34px;
+  }
+
+  .spark i {
+    flex: 1;
+    min-height: 3px;
+    background: var(--edge-hi);
+    border-radius: 1px 1px 0 0;
+  }
+
+  .spark i.is-now { background: var(--amber); }
+
+  .sevbar {
+    height: 6px;
+    display: flex;
+    gap: 2px;
+    overflow: hidden;
+    border-radius: 3px;
+  }
+
+  .sevbar__seg { min-width: 3px; }
+  .sevbar__seg--critical { background: var(--alert); }
+  .sevbar__seg--error { background: var(--amber); }
+  .sevbar__seg--warning { background: var(--cyan); }
+  .sevbar__seg--info { background: var(--edge-hi); }
+  .sevbar__seg--empty { flex: 1; background: var(--hull); }
+
+  .legend__dot {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--edge-hi);
+  }
+
+  .legend__dot--critical { background: var(--alert); }
+  .legend__dot--error { background: var(--amber); }
+  .legend__dot--warning { background: var(--cyan); }
+  .legend__dot--info { background: var(--edge-hi); }
+
+  .legend--sync { color: var(--cyan); }
+
+  .err-side__foot {
+    margin-top: auto;
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--faint);
+  }
+
+  /* The scrolling list. `overscroll-behavior` keeps a fling at the bottom from
+     rubber-banding the whole panel. */
+  .err-list {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-right: 6px;
+  }
+
+  .err-list .empty { margin: auto; }
+
+  .err-list::-webkit-scrollbar { width: 8px; }
+  .err-list::-webkit-scrollbar-track { background: var(--hull); border-radius: 4px; }
+  .err-list::-webkit-scrollbar-thumb {
+    background: var(--edge-hi);
+    border-radius: 4px;
+  }
+
+  /* ── Error rows ───────────────────────────────────────────── */
+
+  .row--error { height: 64px; }
+
+  .row--error .err__main {
+    grid-template-columns: 4px 62px minmax(0, 1fr) 72px 56px 44px;
+    gap: 12px;
+    padding: 0 16px 0 10px;
+  }
+
+  .err__sev {
+    align-self: stretch;
+    width: 4px;
+    border-radius: 2px;
+    background: var(--edge-hi);
+  }
+
+  .err__sev--critical { background: var(--alert); }
+  .err__sev--error { background: var(--amber); }
+  .err__sev--warning { background: var(--cyan); }
+  .err__sev--info { background: var(--edge-hi); }
+
+  .err__src {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    color: var(--faint);
+  }
+
+  .err__src--django { color: var(--cyan); }
+  .err__src--sentry { color: var(--amber); }
+
+  .err__body {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .err__endpoint {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--mono);
+    font-size: 15px;
+    color: var(--ink);
+  }
+
+  .err__meta {
+    display: flex;
+    gap: 8px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    color: var(--dim);
+  }
+
+  .err__envs {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--cyan);
+  }
+
+  .err__count {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 1px;
+  }
+
+  .err__count b {
+    font-family: var(--mono);
+    font-size: 20px;
+    font-weight: 500;
+    color: var(--amber);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .err__count span {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--faint);
+  }
+
+  .err__trend {
+    font-family: var(--mono);
+    font-size: 13px;
+    text-align: right;
+    color: var(--faint);
+  }
+
+  .err__trend.is-up { color: var(--alert); }
+  .err__trend.is-down { color: var(--ok); }
+
+  .err__sev-chip {
+    padding: 3px 7px;
+    border-radius: 3px;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    background: var(--hull);
+    border: 1px solid var(--edge-hi);
+    color: var(--dim);
+  }
+
+  .err__sev-chip--critical { color: var(--alert); border-color: var(--alert); }
+  .err__sev-chip--error { color: var(--amber); border-color: var(--amber-low); }
+  .err__sev-chip--warning { color: var(--cyan); border-color: var(--edge-hi); }
+
+  /* ── Occurrence rows ──────────────────────────────────────── */
+
+  .row--occurrence { height: 60px; }
+
+  .row--error .err__occ {
+    grid-template-columns: 4px 52px 92px minmax(0, 1fr) 14px;
+    gap: 12px;
+    padding: 0 14px 0 10px;
+  }
+
+  .err__occ-time { text-align: left; }
+
+  .err__env {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--cyan);
+  }
+
+  .err__occ-value {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 15px;
+    color: var(--ink);
+    text-align: left;
+  }
+
+  .err__chevron {
+    font-size: 20px;
+    color: var(--faint);
+    text-align: right;
+  }
+
+  /* ── Occurrence detail ────────────────────────────────────── */
+
+  .plain {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow-y: auto;
+    padding-right: 4px;
+  }
+
+  .fact {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 8px 12px;
+    background: var(--panel);
+    border: 1px solid var(--edge);
+    border-radius: 4px;
+  }
+
+  .fact-row {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .fact-row .fact { min-width: 0; }
+
+  .fact__label {
+    font-size: 11px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--faint);
+  }
+
+  .fact__value {
+    font-size: 15px;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+  }
+
+  .fact__value--mono {
+    font-family: var(--mono);
+    font-size: 13px;
+  }
+
+  .fact__value--wrap { white-space: pre-wrap; word-break: break-all; }
+  .fact__value--muted { color: var(--dim); }
+
+  .stack {
+    margin: 0;
+    max-height: 190px;
+    overflow: auto;
+    padding: 8px 10px;
+    background: var(--hull);
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.45;
+    color: #cfe0ec;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .taglist {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .tag {
+    padding: 3px 7px;
+    background: var(--hull);
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--dim);
+  }
+
+  .tag b {
+    margin-right: 6px;
+    font-weight: 500;
+    color: var(--cyan);
+  }
+
+  /* Error screens inherit the ticket-detail block, recoloured by severity. */
+  .detail-head--critical { border-left-color: var(--alert); }
+  .detail-head--error { border-left-color: var(--amber); }
+  .detail-head--warning { border-left-color: var(--cyan); }
+  .detail-head--info { border-left-color: var(--edge-hi); }
+
+  .detail-head__meta {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* An endpoint path can outgrow the header; it must not push the controls off. */
+  .screen__title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* ── Payroll errors panel (home) ──────────────────────────── */
+
+  .aside__lamp--alert { background: var(--alert); }
+
+  .aserr {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 8px 0;
+    background: transparent;
+    border: 0;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .aserr:active { filter: brightness(1.15); }
+
+  .aserr__sev {
+    flex: none;
+    width: 3px;
+    align-self: stretch;
+    min-height: 34px;
+    border-radius: 2px;
+    background: var(--edge-hi);
+  }
+
+  .aserr__sev--critical { background: var(--alert); }
+  .aserr__sev--error { background: var(--amber); }
+  .aserr__sev--warning { background: var(--cyan); }
+  .aserr__sev--info { background: var(--edge-hi); }
+
+  .aserr__body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .aserr__endpoint {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--ink);
+  }
+
+  .aserr__type {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--dim);
+  }
+
+  .aserr__count {
+    flex: none;
+    font-family: var(--mono);
+    font-size: 18px;
+    color: var(--amber);
+    font-variant-numeric: tabular-nums;
   }

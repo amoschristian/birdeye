@@ -16,6 +16,9 @@ _DECISION_RETENTION_SECONDS = 90 * 24 * 60 * 60
 
 
 _PAYROLL_RETENTION_SECONDS = 30 * 24 * 60 * 60  # acknowledged rows, 30 days
+# Error history is the analytics corpus: long enough to compare a bad week to
+# a good one, short enough that the table stays small (rows are ~2 KB).
+_ERROR_RETENTION_SECONDS = 180 * 24 * 60 * 60
 
 
 @dataclass
@@ -167,6 +170,49 @@ class Database:
                 PRIMARY KEY (repo, pr_id)
             );
 
+            -- One row per error email the mail tracker parsed, from the Django
+            -- error relay and from Sentry alerts. Grouping happens at read
+            -- time (group_key) so a group's count is always the row count,
+            -- never a counter that can drift.
+            CREATE TABLE IF NOT EXISTS error_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source TEXT NOT NULL,
+                message_id TEXT NOT NULL UNIQUE,
+                folder TEXT NOT NULL,
+                uid TEXT NOT NULL DEFAULT '',
+                received_at REAL NOT NULL,
+                occurred_at REAL NOT NULL,
+                environment TEXT NOT NULL DEFAULT '',
+                endpoint TEXT NOT NULL DEFAULT '',
+                http_method TEXT NOT NULL DEFAULT '',
+                exception_type TEXT NOT NULL DEFAULT '',
+                exception_value TEXT NOT NULL DEFAULT '',
+                severity TEXT NOT NULL DEFAULT 'error',
+                short_id TEXT NOT NULL DEFAULT '',
+                issue_url TEXT NOT NULL DEFAULT '',
+                culprit TEXT NOT NULL DEFAULT '',
+                traceback TEXT NOT NULL DEFAULT '',
+                request_url TEXT NOT NULL DEFAULT '',
+                tags TEXT NOT NULL DEFAULT '{}',
+                group_key TEXT NOT NULL,
+                payroll INTEGER NOT NULL DEFAULT 0,
+                created_at REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_error_events_group
+                ON error_events(group_key, received_at);
+            CREATE INDEX IF NOT EXISTS idx_error_events_received
+                ON error_events(received_at);
+
+            -- Where each watched IMAP folder was left. UIDVALIDITY guards
+            -- against Gmail renumbering a folder, which would silently make
+            -- every stored UID point at the wrong message.
+            CREATE TABLE IF NOT EXISTS mail_sync (
+                folder TEXT PRIMARY KEY,
+                uid_validity INTEGER NOT NULL DEFAULT 0,
+                last_uid INTEGER NOT NULL DEFAULT 0,
+                synced_at REAL NOT NULL DEFAULT 0
+            );
+
         """)
 
         # Migration: decision facts on pre-existing notification rows.
@@ -179,6 +225,13 @@ class Database:
         ]:
             if column not in existing:
                 self._conn.execute(f"ALTER TABLE notifications ADD COLUMN {column} {column_type}")
+
+        # Migration: the payroll flag on pre-existing error rows.
+        error_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(error_events)")}
+        if "payroll" not in error_columns:
+            self._conn.execute(
+                "ALTER TABLE error_events ADD COLUMN payroll INTEGER NOT NULL DEFAULT 0"
+            )
 
         self._conn.commit()
 
@@ -744,6 +797,233 @@ class Database:
             logger.error(f"ack_all_payroll_changes failed: {e}")
             return 0
 
+    # ── Error analytics ────────────────────────────────────────────
+
+    _SEVERITY_RANK = (
+        "CASE severity WHEN 'critical' THEN 3 WHEN 'error' THEN 2 "
+        "WHEN 'warning' THEN 1 ELSE 0 END"
+    )
+
+    def insert_error_event(self, event: dict) -> bool:
+        """Store one parsed error email. False when that message was already seen."""
+        if not self._usable:
+            return False
+        try:
+            conn = self._connect()
+            cur = conn.execute(
+                """INSERT OR IGNORE INTO error_events (
+                    source, message_id, folder, uid, received_at, occurred_at,
+                    environment, endpoint, http_method, exception_type,
+                    exception_value, severity, short_id, issue_url, culprit,
+                    traceback, request_url, tags, group_key, payroll, created_at
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    event["source"], event["message_id"], event["folder"],
+                    event.get("uid", ""), event["received_at"], event["occurred_at"],
+                    event.get("environment", ""), event.get("endpoint", ""),
+                    event.get("http_method", ""), event.get("exception_type", ""),
+                    event.get("exception_value", ""), event.get("severity", "error"),
+                    event.get("short_id", ""), event.get("issue_url", ""),
+                    event.get("culprit", ""), event.get("traceback", ""),
+                    event.get("request_url", ""), event.get("tags", "{}"),
+                    event["group_key"], int(event.get("payroll", 0)), time.time(),
+                ),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+        except sqlite3.Error as e:
+            logger.error(f"insert_error_event failed: {e}")
+            return False
+
+    def get_error_groups(self, since_ts: float, limit: int = 80) -> list[dict]:
+        """Groups active since `since_ts`, with occurrence counts per window.
+
+        The windows are fixed (24h/7d/30d) so the panel can switch range
+        without another round trip: one payload carries every range's count.
+        """
+        if not self._usable:
+            return []
+        now = time.time()
+        day = 24 * 60 * 60
+        try:
+            rows = self._connect().execute(
+                f"""SELECT group_key,
+                       MAX(source) AS source,
+                       MAX(endpoint) AS endpoint,
+                       MAX(exception_type) AS exception_type,
+                       MAX({self._SEVERITY_RANK}) AS sev_rank,
+                       MAX(payroll) AS payroll,
+                       MIN(received_at) AS first_seen,
+                       MAX(received_at) AS last_seen,
+                       COUNT(*) AS c30,
+                       SUM(CASE WHEN received_at >= ? THEN 1 ELSE 0 END) AS c24,
+                       SUM(CASE WHEN received_at >= ? THEN 1 ELSE 0 END) AS c7,
+                       GROUP_CONCAT(DISTINCT environment) AS envs,
+                       GROUP_CONCAT(DISTINCT short_id) AS shorts,
+                       (SELECT exception_value FROM error_events s
+                         WHERE s.group_key = e.group_key
+                         ORDER BY s.received_at DESC LIMIT 1) AS sample_value,
+                       (SELECT culprit FROM error_events s
+                         WHERE s.group_key = e.group_key
+                         ORDER BY s.received_at DESC LIMIT 1) AS sample_culprit
+                     FROM error_events e
+                     WHERE received_at >= ?
+                     GROUP BY group_key
+                     ORDER BY (c24 * 8 + c7 * 4 + c30) DESC, last_seen DESC
+                     LIMIT ?""",
+                (now - day, now - 7 * day, since_ts, limit),
+            ).fetchall()
+        except sqlite3.Error as e:
+            logger.error(f"get_error_groups failed: {e}")
+            return []
+
+        rank_to_severity = {3: "critical", 2: "error", 1: "warning", 0: "info"}
+        groups = []
+        for row in rows:
+            groups.append({
+                "key": row["group_key"],
+                "source": row["source"],
+                "endpoint": row["endpoint"],
+                "exception_type": row["exception_type"],
+                "severity": rank_to_severity[row["sev_rank"]],
+                "payroll": bool(row["payroll"]),
+                "count_24h": row["c24"] or 0,
+                "count_7d": row["c7"] or 0,
+                "count_30d": row["c30"] or 0,
+                "first_seen": row["first_seen"],
+                "last_seen": row["last_seen"],
+                "environments": [v for v in (row["envs"] or "").split(",") if v],
+                "short_ids": [v for v in (row["shorts"] or "").split(",") if v],
+                "sample_value": row["sample_value"] or "",
+                "sample_culprit": row["sample_culprit"] or "",
+            })
+        return groups
+
+    def get_error_summary(self, since_ts: float) -> dict:
+        """Totals and severity split per window, plus a daily histogram."""
+        if not self._usable:
+            return {"totals": {}, "severity": {}, "daily": [], "groups": {}}
+        now = time.time()
+        day = 24 * 60 * 60
+        try:
+            conn = self._connect()
+            rows = conn.execute(
+                """SELECT severity,
+                       SUM(CASE WHEN received_at >= ? THEN 1 ELSE 0 END) AS c24,
+                       SUM(CASE WHEN received_at >= ? THEN 1 ELSE 0 END) AS c7,
+                       SUM(CASE WHEN received_at >= ? THEN 1 ELSE 0 END) AS c30,
+                       COUNT(*) AS total
+                     FROM error_events WHERE received_at >= ?
+                     GROUP BY severity""",
+                (now - day, now - 7 * day, now - 30 * day, since_ts),
+            ).fetchall()
+            daily = conn.execute(
+                """SELECT CAST(received_at / 86400 AS INTEGER) AS day, COUNT(*) AS count
+                     FROM error_events WHERE received_at >= ?
+                     GROUP BY day ORDER BY day""",
+                (since_ts,),
+            ).fetchall()
+            groups = conn.execute(
+                """SELECT COUNT(DISTINCT CASE WHEN received_at >= ? THEN group_key END) AS g24,
+                          COUNT(DISTINCT CASE WHEN received_at >= ? THEN group_key END) AS g7,
+                          COUNT(DISTINCT CASE WHEN received_at >= ? THEN group_key END) AS g30
+                     FROM error_events WHERE received_at >= ?""",
+                (now - day, now - 7 * day, now - 30 * day, since_ts),
+            ).fetchone()
+        except sqlite3.Error as e:
+            logger.error(f"get_error_summary failed: {e}")
+            return {"totals": {}, "severity": {}, "daily": [], "groups": {}}
+
+        severity = {"24h": {}, "7d": {}, "30d": {}}
+        totals = {"24h": 0, "7d": 0, "30d": 0}
+        for row in rows:
+            for window, column in (("24h", "c24"), ("7d", "c7"), ("30d", "c30")):
+                count = row[column] or 0
+                if count:
+                    severity[window][row["severity"]] = count
+                    totals[window] += count
+        return {
+            "totals": totals,
+            "severity": severity,
+            "daily": [{"day": row["day"], "count": row["count"]} for row in daily],
+            "groups": {"24h": groups["g24"], "7d": groups["g7"], "30d": groups["g30"]},
+        }
+
+    def get_error_events(self, group_key: str, since_ts: float, limit: int = 100) -> list[dict]:
+        """Occurrences of one group, newest first, for the drill-in screen."""
+        if not self._usable:
+            return []
+        try:
+            rows = self._connect().execute(
+                """SELECT id, source, occurred_at, received_at, environment, endpoint,
+                          http_method, exception_type, exception_value, severity,
+                          short_id, issue_url, culprit, traceback, request_url, tags
+                     FROM error_events
+                    WHERE group_key = ? AND received_at >= ?
+                    ORDER BY received_at DESC LIMIT ?""",
+                (group_key, since_ts, limit),
+            ).fetchall()
+        except sqlite3.Error as e:
+            logger.error(f"get_error_events failed: {e}")
+            return []
+        return [dict(row) for row in rows]
+
+    def get_mail_sync(self, folder: str) -> sqlite3.Row | None:
+        if not self._usable:
+            return None
+        try:
+            return self._connect().execute(
+                "SELECT * FROM mail_sync WHERE folder = ?", (folder,)
+            ).fetchone()
+        except sqlite3.Error as e:
+            logger.error(f"get_mail_sync failed: {e}")
+            return None
+
+    def set_mail_sync(self, folder: str, uid_validity: int, last_uid: int) -> None:
+        if not self._usable:
+            return
+        try:
+            conn = self._connect()
+            conn.execute(
+                """INSERT INTO mail_sync (folder, uid_validity, last_uid, synced_at)
+                   VALUES (?,?,?,?)
+                   ON CONFLICT(folder) DO UPDATE SET
+                     uid_validity=excluded.uid_validity,
+                     last_uid=excluded.last_uid,
+                     synced_at=excluded.synced_at""",
+                (folder, uid_validity, last_uid, time.time()),
+            )
+            conn.commit()
+        except sqlite3.Error as e:
+            logger.error(f"set_mail_sync failed: {e}")
+
+    def delete_error_events_containing(self, needles: list[str]) -> int:
+        """Drop rows whose signature or message contains an ignored phrase.
+
+        Called at startup with `mailErrors.ignoreSubjects`, so turning a rule on
+        also clears the history it was already collected into. Turning it off
+        does not bring those rows back; they would need a re-ingest.
+        """
+        if not self._usable or not needles:
+            return 0
+        try:
+            conn = self._connect()
+            removed = 0
+            for needle in needles:
+                pattern = f"%{needle.lower()}%"
+                cur = conn.execute(
+                    """DELETE FROM error_events
+                        WHERE lower(exception_type) LIKE ?
+                           OR lower(exception_value) LIKE ?""",
+                    (pattern, pattern),
+                )
+                removed += cur.rowcount
+            conn.commit()
+            return removed
+        except sqlite3.Error as e:
+            logger.error(f"delete_error_events_containing failed: {e}")
+            return 0
+
     def _cleanup_old(self, conn: sqlite3.Connection):
         cutoff = time.time() - _RETENTION_SECONDS
         conn.execute("DELETE FROM notifications WHERE created_at < ?", (cutoff,))
@@ -754,6 +1034,8 @@ class Database:
         conn.execute(
             "DELETE FROM payroll_checks WHERE checked_at < ?", (payroll_cutoff,)
         )
+        error_cutoff = time.time() - _ERROR_RETENTION_SECONDS
+        conn.execute("DELETE FROM error_events WHERE received_at < ?", (error_cutoff,))
 
 
 db = Database()

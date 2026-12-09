@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'preact/hooks';
 import type {
   AppConfig, TabState, Notification, MonitorData, SpotifyState,
   CalendarEvent, PayrollChange, ServerMessage, ClientMessage,
-  ServerProcessAckMessage, SpotifyLoopMode,
+  SpotifyLoopMode, ErrorGroup, ErrorSummary, ErrorStatus, ErrorEvent,
 } from '../types';
 import { useSound } from './useSound';
 
@@ -17,7 +17,6 @@ interface UseWebSocketReturn {
   tabs: TabState[];
   notifications: Notification[];
   monitorData: MonitorData | null;
-  processAck: ServerProcessAckMessage | null;
   spotifyData: SpotifyState | null;
   calendarEvents: CalendarEvent[];
   connected: boolean;
@@ -30,7 +29,6 @@ interface UseWebSocketReturn {
   markAllRead: (appId?: string, scope?: string | null) => void;
   clearRead: () => void;
   focusApp: (appId: string, notifId?: number) => void;
-  killProcess: (pid: number) => void;
   spotifyCommand: (command: SpotifyCommand) => void;
   switchWorkspace: () => void;
   goToWorkspace: (workspace: number) => void;
@@ -42,6 +40,16 @@ interface UseWebSocketReturn {
   ackPayroll: (id: number) => void;
   ackAllPayroll: () => void;
   openPayroll: (url: string) => void;
+  errorGroups: ErrorGroup[];
+  errorSummary: ErrorSummary | null;
+  errorStatus: ErrorStatus | null;
+  errorsRefreshing: boolean;
+  /** The last manual refresh's result; `at` makes repeats distinguishable. */
+  errorsRefresh: { updated: number; at: number } | null;
+  refreshErrors: () => void;
+  /** Occurrences of one group, keyed by group key; filled by requestErrorGroup. */
+  errorEvents: Record<string, ErrorEvent[]>;
+  requestErrorGroup: (key: string, days: number) => void;
 }
 
 function calcUnreadCounts(notifications: Notification[]): Record<string, number> {
@@ -59,13 +67,19 @@ export function useWebSocket(host: string): UseWebSocketReturn {
   const [tabs, setTabs] = useState<TabState[]>([]);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [monitorData, setMonitorData] = useState<MonitorData | null>(null);
-  const [processAck, setProcessAck] = useState<ServerProcessAckMessage | null>(null);
   const [spotifyData, setSpotifyData] = useState<SpotifyState | null>(null);
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
   const [payrollChanges, setPayrollChanges] = useState<PayrollChange[]>([]);
   const [payrollRefreshing, setPayrollRefreshing] = useState(false);
   const [payrollRefresh, setPayrollRefresh] =
     useState<{ updated: number; at: number } | null>(null);
+  const [errorGroups, setErrorGroups] = useState<ErrorGroup[]>([]);
+  const [errorSummary, setErrorSummary] = useState<ErrorSummary | null>(null);
+  const [errorStatus, setErrorStatus] = useState<ErrorStatus | null>(null);
+  const [errorsRefreshing, setErrorsRefreshing] = useState(false);
+  const [errorsRefresh, setErrorsRefresh] =
+    useState<{ updated: number; at: number } | null>(null);
+  const [errorEvents, setErrorEvents] = useState<Record<string, ErrorEvent[]>>({});
   const [connected, setConnected] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -141,11 +155,8 @@ export function useWebSocket(host: string): UseWebSocketReturn {
             ram: data.ram,
             disk: data.disk,
             net: data.net,
-            processes: data.processes ?? [],
             ts: data.ts,
           });
-        } else if (data.type === 'process_ack') {
-          setProcessAck(data);
         } else if (data.type === 'spotify') {
           setSpotifyData({
             available: data.available,
@@ -166,6 +177,16 @@ export function useWebSocket(host: string): UseWebSocketReturn {
         } else if (data.type === 'payroll_refreshed') {
           setPayrollRefreshing(false);
           setPayrollRefresh({ updated: data.updated, at: Date.now() });
+        } else if (data.type === 'errors') {
+          setErrorGroups(data.groups);
+          setErrorSummary(data.summary);
+          setErrorStatus(data.status);
+          setErrorsRefreshing(data.status.syncing);
+        } else if (data.type === 'errors_refreshed') {
+          setErrorsRefreshing(false);
+          setErrorsRefresh({ updated: data.new, at: Date.now() });
+        } else if (data.type === 'error_group') {
+          setErrorEvents((prev) => ({ ...prev, [data.key]: data.events }));
         }
       } catch {
         // ignore malformed messages
@@ -258,10 +279,6 @@ export function useWebSocket(host: string): UseWebSocketReturn {
     sendMessage({ action: 'focus', appId, ...(notifId ? { notifId } : {}) });
   }, [sendMessage]);
 
-  const killProcess = useCallback((pid: number) => {
-    sendMessage({ action: 'kill_process', pid });
-  }, [sendMessage]);
-
   const spotifyCommand = useCallback((command: SpotifyCommand) => {
     sendMessage({ action: 'spotify', ...command });
   }, [sendMessage]);
@@ -285,5 +302,21 @@ export function useWebSocket(host: string): UseWebSocketReturn {
     sendMessage({ action: 'payroll_open', url });
   }, [sendMessage]);
 
-  return { apps, tabs, notifications, payrollChanges, payrollRefreshing, payrollRefresh, refreshPayroll, monitorData, processAck, spotifyData, calendarEvents, connected, soundMuted, manualSoundMuted, toggleSoundMuted, setEventSoundMuted, markRead, deleteNotification, markAllRead, clearRead, focusApp, killProcess, spotifyCommand, switchWorkspace, goToWorkspace, ackPayroll, ackAllPayroll, openPayroll };
+  const refreshErrors = useCallback(() => {
+    setErrorsRefreshing(true);
+    sendMessage({ action: 'errors_refresh' });
+  }, [sendMessage]);
+
+  const requestErrorGroup = useCallback((key: string, days: number) => {
+    // Drop the previous window's rows so the detail cannot show one range
+    // under another range's header while the answer is in flight.
+    setErrorEvents((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    sendMessage({ action: 'error_group', key, days });
+  }, [sendMessage]);
+
+  return { apps, tabs, notifications, payrollChanges, payrollRefreshing, payrollRefresh, refreshPayroll, monitorData, spotifyData, calendarEvents, connected, soundMuted, manualSoundMuted, toggleSoundMuted, setEventSoundMuted, markRead, deleteNotification, markAllRead, clearRead, focusApp, spotifyCommand, switchWorkspace, goToWorkspace, ackPayroll, ackAllPayroll, openPayroll, errorGroups, errorSummary, errorStatus, errorsRefreshing, errorsRefresh, refreshErrors, errorEvents, requestErrorGroup };
 }

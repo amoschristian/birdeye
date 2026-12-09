@@ -5,7 +5,6 @@ const WS_URL = 'ws://localhost:9732/ws/extension';
 const registry = new ProviderRegistry();
 registry.register(discordProvider);
 registry.register(googleChatProvider);
-registry.register(whatsappProvider);
 
 const ws = new WebSocketClient(WS_URL);
 const tracker = new TabTracker(registry);

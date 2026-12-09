@@ -2,7 +2,6 @@ import type { AppConfig, Notification } from '../types';
 import { parseGroupKey } from '../utils/groupKey';
 
 export type GroupFilter = 'all' | 'work' | 'personal';
-export type ProcessSort = 'cpu' | 'mem';
 
 export function pad(value: number): string {
   return String(value).padStart(2, '0');
@@ -16,13 +15,6 @@ export function clockTime(timestampSeconds: number): string {
 export function mediaClock(milliseconds: number): string {
   const total = Math.max(0, Math.floor((milliseconds || 0) / 1000));
   return Math.floor(total / 60) + ':' + pad(total % 60);
-}
-
-export function formatBytes(value: number): string {
-  if (!value) return '0';
-  if (value >= 1073741824) return (value / 1073741824).toFixed(1) + 'G';
-  if (value >= 1048576) return Math.round(value / 1048576) + 'M';
-  return Math.round(value / 1024) + 'K';
 }
 
 export function formatRate(value: number): string {

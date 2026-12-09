@@ -1,4 +1,15 @@
 {
+  "mailErrors": {
+    "enabled": true,
+    "host": "imap.gmail.com",
+    "port": 993,
+    "login": "amos.christian@hreasilygroup.com",
+    "passwordFile": "~/.config/himalaya/.app-password-hreasily",
+    "folders": ["Ops/Django", "Ops/Sentry"],
+    "intervalSeconds": 600,
+    "backfillDays": 14,
+    "ignoreSubjects": ["Category is not valid."]
+  },
   "payrollTracker": {
     "enabled": true,
     "repos": [
@@ -64,8 +75,7 @@
       "matchKeywords": [
         "google chat",
         "chat.google",
-        "notification - chat",
-        "chat"
+        "notification - chat"
       ],
       "roomGroups": [
         {
@@ -78,35 +88,6 @@
           "label": "CI",
           "rooms": ["Notification"]
         }
-      ],
-      "sound": "default"
-    },
-    "whatsapp": {
-      "name": "WhatsApp",
-      "type": "browser",
-      "group": "personal",
-      "urlPattern": "web.whatsapp.com",
-      "domain": "web.whatsapp.com",
-      "windowClass": null,
-      "icon": "\ud83d\udcac",
-      "enabled": true,
-      "matchKeywords": [
-        "whatsapp"
-      ],
-      "sound": "default"
-    },
-    "discord-personal": {
-      "name": "Discord Personal",
-      "type": "native",
-      "group": "personal",
-      "urlPattern": null,
-      "domain": "discord.com",
-      "windowClass": "discord",
-      "desktopId": "discord.desktop",
-      "icon": "\ud83d\udc64",
-      "enabled": true,
-      "matchKeywords": [
-        "discord"
       ],
       "sound": "default"
     }

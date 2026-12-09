@@ -20,6 +20,7 @@ import jev
 from notif_importance import classify_importance
 import state
 from payroll_tracker import payroll_tracker
+from mail_errors import mail_errors
 from ws import router as ws_router
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(name)s: %(message)s")
@@ -27,6 +28,53 @@ logger = logging.getLogger(__name__)
 
 listener = DBusListener()
 _shutting_down = False
+
+
+def resolve_notification_app(notif: dict):
+    """Map a D-Bus notification to a configured app, or None when it is not one.
+
+    Only evidence counts: the app's own name or window class, the origin domain
+    a browser puts on the first body line, a configured keyword, or the sender
+    appearing in a tracked tab's title. There is deliberately no
+    "most recently active browser app" fallback: that is what filed WhatsApp Web
+    and personal-Discord notifications under whichever work app was busiest.
+    """
+    from dbus_listener import _is_browser_notification
+    import state as tab_state
+
+    app_name = notif.get("app_name", "")
+    summary = notif.get("summary", "")
+    body = notif.get("body", "")
+    desktop_entry = notif.get("desktop_entry", "")
+
+    for app in config.apps.values():
+        if app.name.lower() == app_name.lower():
+            return app
+        if app.windowClass and app.windowClass.lower().replace(" ", "") in app_name.lower().replace(" ", ""):
+            return app
+
+    # Chromium puts the notification origin on the first line of the body.
+    origin_line = body.split("\n")[0].strip() if body else ""
+    for app in config.apps.values():
+        if app.domain and app.domain in origin_line:
+            logger.info(f"D-Bus browser notif attributed to {app.id} via origin domain")
+            return app
+
+    combined = f"{summary} {body}".lower()
+    for app in config.apps.values():
+        if any(keyword.lower() in combined for keyword in app.matchKeywords):
+            return app
+
+    # Last piece of real evidence: the sender is named in a tracked tab's title.
+    if _is_browser_notification(app_name, desktop_entry) and summary:
+        summary_lower = summary.lower()
+        for tab in tab_state.get_all():
+            app = next((a for a in config.apps.values() if a.id == tab.app_id), None)
+            if app and tab.title and summary_lower in tab.title.lower():
+                logger.info(f"D-Bus browser notif attributed to {app.id} via title match")
+                return app
+
+    return None
 
 
 @asynccontextmanager
@@ -53,110 +101,11 @@ async def lifespan(app: FastAPI):
         async for notif in listener.notifications():
             if _shutting_down:
                 break
-            # Map D-Bus app_name to our app_id
-            app_name = notif.get("app_name", "")
-            summary = notif.get("summary", "")
-            body = notif.get("body", "")
-            app = None
-            for a in config.apps.values():
-                if a.name.lower() == app_name.lower():
-                    app = a
-                    break
-                if a.windowClass and a.windowClass.lower().replace(" ", "") in app_name.lower().replace(" ", ""):
-                    app = a
-                    break
-
-            # Fallback: try keyword matching (for browser apps that come through
-            # D-Bus with the browser's name instead of the web app's name)
-            if app is None:
-                # First: check if body starts with an origin domain (Chromium puts
-                # the origin as the first line of the body, e.g. "discord.com\n\nmsg")
-                origin_line = body.split("\n")[0].strip() if body else ""
-                for a in config.apps.values():
-                    if a.domain and a.domain in origin_line:
-                        app = a
-                        logger.info(f"D-Bus browser notif attributed to {a.id} via origin domain")
-                        break
-                # Second: keyword matching against summary + body
-                if app is None:
-                    combined = f"{summary} {body}".lower()
-                    for a in config.apps.values():
-                        for kw in a.matchKeywords:
-                            if kw.lower() in combined:
-                                app = a
-                                break
-                        if app:
-                            break
-
-            # Fallback 2: if still no match and it's from a browser, check tracked
-            # tabs. Chrome delivers web notifications via D-Bus with the browser's
-            # name. Try to attribute to the right browser tab.
-            from dbus_listener import _is_browser_notification
-            desktop_entry = notif.get("desktop_entry", "")
-            is_browser = _is_browser_notification(app_name, desktop_entry)
-            if app is None and is_browser:
-                import state as tab_state
-                browser_apps = [a for a in config.apps.values() if a.type == "browser"]
-                tracked = tab_state.get_all()
-                # First: try to match notification summary against tracked tab titles
-                summary_lower = summary.lower()
-                for t in tracked:
-                    matching = next((a for a in browser_apps if a.id == t.app_id), None)
-                    if matching and t.title and summary_lower in t.title.lower():
-                        app = matching
-                        logger.info(f"D-Bus browser notif attributed to {matching.id} via title match")
-                        break
-                # Second: prefer tabs with unread > 0 (notification likely came from active conversation)
-                if app is None:
-                    best_app = None
-                    best_time = 0.0
-                    best_has_unread = False
-                    for t in tracked:
-                        matching = next((a for a in browser_apps if a.id == t.app_id), None)
-                        if not matching:
-                            continue
-                        has_unread = t.unread > 0
-                        # Prefer unread tabs; tiebreak by recency
-                        if has_unread and not best_has_unread:
-                            best_app = matching
-                            best_time = t.last_time
-                            best_has_unread = True
-                        elif has_unread == best_has_unread and t.last_time > best_time:
-                            best_app = matching
-                            best_time = t.last_time
-                    if best_app:
-                        app = best_app
-                        logger.info(f"D-Bus browser notif attributed to {app.id} via tab heuristic (unread={best_has_unread})")
-
-            # Last resort: unmatched browser notification — attribute to the most
-            # recently active browser app instead of dropping.
-            if app is None and is_browser:
-                import state as tab_state
-                browser_apps = [a for a in config.apps.values() if a.type == "browser"]
-                tracked = tab_state.get_all()
-                # Pick most recent tracked browser tab, or first enabled browser app
-                best_app = None
-                best_time = 0.0
-                for t in tracked:
-                    matching = next((a for a in browser_apps if a.id == t.app_id), None)
-                    if matching and t.last_time > best_time:
-                        best_app = matching
-                        best_time = t.last_time
-                if best_app is None and browser_apps:
-                    best_app = browser_apps[0]
-                if best_app:
-                    app = best_app
-                    logger.info(f"D-Bus browser notif fallback → {app.id}")
-
-            # Only track apps that exist in config.json. A native app with no
-            # matching entry (for example one removed from the config while it
-            # keeps running) has no app_id to assign, and inventing one from its
-            # D-Bus name would keep writing rows for an app the dashboard no
-            # longer knows about.
+            app = resolve_notification_app(notif)
             if app is None:
                 logger.info(
-                    f"D-Bus notif ignored, no configured app: {app_name} "
-                    f"\"{summary[:40]}\""
+                    f"D-Bus notif ignored, no configured app: "
+                    f"{notif.get('app_name', '')} \"{notif.get('summary', '')[:40]}\""
                 )
                 continue
 
@@ -231,6 +180,9 @@ async def lifespan(app: FastAPI):
     # Watch pull requests for payroll changes (polls Bitbucket, broadcasts)
     await payroll_tracker.start()
 
+    # Index the error-mail labels (IMAP backfill runs in the background)
+    await mail_errors.start()
+
     # Send initial calendar state to new dashboards
     from ws import broadcast_calendar
     await broadcast_calendar()
@@ -266,6 +218,7 @@ async def lifespan(app: FastAPI):
         pass
 
     await payroll_tracker.stop()
+    await mail_errors.stop()
 
     await system_monitor.stop()
     await spotify_listener.stop()
