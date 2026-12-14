@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useWebSocket } from '../hooks/useWebSocket';
-import type { ErrorEvent, ErrorGroup, Notification, PayrollChange } from '../types';
+import type { Notification, PayrollChange } from '../types';
 import {
   appOf,
   isPriority,
@@ -16,10 +16,6 @@ import { roomGroupCounts, type RoomGroupCount } from '../utils/rooms';
 import { PayrollScreen } from './components/PayrollScreen';
 import { PayrollDetailScreen } from './components/PayrollDetailScreen';
 import { groupPayroll, unseenGroups, type PayrollGroup } from '../utils/payrollGroups';
-import { ErrorsScreen } from './components/ErrorsScreen';
-import { ErrorDetailScreen } from './components/ErrorDetailScreen';
-import { ErrorEventScreen } from './components/ErrorEventScreen';
-import { RANGE_DAYS, severityTotals, type ErrorRange } from '../utils/errors';
 import { CalendarScreen } from './components/CalendarScreen';
 import { StatusBar, type Condition } from './components/StatusBar';
 import { MediaDrawer } from './components/MediaDrawer';
@@ -46,14 +42,8 @@ export function CockpitApp() {
     payrollRefreshing,
     payrollRefresh,
     refreshPayroll,
-    errorGroups,
-    errorSummary,
-    errorStatus,
-    errorsRefreshing,
-    errorsRefresh,
-    refreshErrors,
-    errorEvents,
-    requestErrorGroup,
+    olympusStatus,
+    ackOlympus,
     monitorData,
     spotifyData,
     calendarEvents,
@@ -77,9 +67,6 @@ export function CockpitApp() {
   const [payrollPage, setPayrollPage] = useState(0);
   const [selectedTicket, setSelectedTicket] = useState<string | null>(null);
   const [planPage, setPlanPage] = useState(0);
-  const [errorRange, setErrorRange] = useState<ErrorRange>('30d');
-  const [selectedErrorGroup, setSelectedErrorGroup] = useState<ErrorGroup | null>(null);
-  const [selectedErrorEvent, setSelectedErrorEvent] = useState<ErrorEvent | null>(null);
   const [mediaOpen, setMediaOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -108,16 +95,6 @@ export function CockpitApp() {
     );
   }, [payrollRefresh, showToast]);
 
-  useEffect(() => {
-    if (!errorsRefresh) return;
-    const { updated } = errorsRefresh;
-    showToast(
-      updated === 0
-        ? 'No new error mail'
-        : `${updated} new error${updated === 1 ? '' : 's'} read`
-    );
-  }, [errorsRefresh, showToast]);
-
   const unread = useMemo(
     () => notifications.filter((notification) => !notification.is_read),
     [notifications]
@@ -138,23 +115,12 @@ export function CockpitApp() {
   // One row per ticket: yuvohub and yuvo-web carry the same PRODUCT-####.
   const payrollGroups = useMemo(() => groupPayroll(payrollChanges), [payrollChanges]);
   const payrollCount = useMemo(() => unseenGroups(payrollGroups).length, [payrollGroups]);
-  // The home panel is payroll-scoped; the Errors screen keeps the full board.
-  const payrollErrorGroups = useMemo(
-    () => errorGroups.filter((group) => group.payroll),
-    [errorGroups]
-  );
   const selectedGroup =
     selectedTicket === null ? null : payrollGroups.find((group) => group.key === selectedTicket) ?? null;
   const planCount = useMemo(() => {
     const now = Date.now() / 1000;
     return calendarEvents.filter((event) => event.end > now).length;
   }, [calendarEvents]);
-  // Criticals in the last day are the only errors worth a dock badge; a warning
-  // that fires hourly is noise, not attention.
-  const errorCount = useMemo(
-    () => severityTotals(errorSummary, '24h').critical,
-    [errorSummary]
-  );
 
   const markConversationRead = (notification: Notification): number => {
     const siblings = unreadInConversation(notifications, notification);
@@ -242,38 +208,12 @@ export function CockpitApp() {
     setAppFilter(null);
     setMediaOpen(false);
     if (next !== 'payroll') setSelectedTicket(null);
-    if (next !== 'errors') {
-      setSelectedErrorGroup(null);
-      setSelectedErrorEvent(null);
-    }
     setScreen(next);
   };
 
-  const handleErrorRange = (next: ErrorRange) => {
-    setErrorRange(next);
-    if (selectedErrorGroup) {
-      requestErrorGroup(selectedErrorGroup.key, RANGE_DAYS[next]);
-    }
-  };
-
-  // Opening a group asks the server for its occurrences inside the current
-  // window: the bundle carries the counts, not thousands of rows.
-  const handleSelectErrorGroup = (group: ErrorGroup) => {
-    setSelectedErrorGroup(group);
-    setSelectedErrorEvent(null);
-    requestErrorGroup(group.key, RANGE_DAYS[errorRange]);
-  };
-
-  const handleCloseErrorGroup = () => {
-    setSelectedErrorGroup(null);
-    setSelectedErrorEvent(null);
-  };
-
-  // A payroll error on the home panel opens the same detail the Errors board
-  // uses: the board is the canonical view, home is a shortcut into it.
-  const handleHomeError = (group: ErrorGroup) => {
-    setScreen('errors');
-    handleSelectErrorGroup(group);
+  const handleAckOlympus = () => {
+    ackOlympus();
+    showToast('Payroll errors acknowledged');
   };
 
   return (
@@ -297,12 +237,11 @@ export function CockpitApp() {
               apps={apps}
               notifications={notifications}
               payrollGroups={payrollGroups}
-              payrollErrors={payrollErrorGroups}
+              olympusStatus={olympusStatus}
               onOpenChannel={handleOpenChannel}
               onOpenPayroll={() => setScreen('payroll')}
               onOpenChange={handleSelectTicket}
-              onOpenErrors={() => setScreen('errors')}
-              onOpenError={handleHomeError}
+              onAckOlympus={handleAckOlympus}
             />
           )}
 
@@ -370,34 +309,6 @@ export function CockpitApp() {
               />
             ))}
 
-          {screen === 'errors' &&
-            (selectedErrorEvent ? (
-              <ErrorEventScreen
-                key={selectedErrorEvent.id}
-                event={selectedErrorEvent}
-                onBack={() => setSelectedErrorEvent(null)}
-              />
-            ) : selectedErrorGroup ? (
-              <ErrorDetailScreen
-                key={selectedErrorGroup.key}
-                group={selectedErrorGroup}
-                events={errorEvents[selectedErrorGroup.key] ?? null}
-                range={errorRange}
-                onBack={handleCloseErrorGroup}
-                onSelectEvent={setSelectedErrorEvent}
-              />
-            ) : (
-              <ErrorsScreen
-                groups={errorGroups}
-                summary={errorSummary}
-                status={errorStatus}
-                range={errorRange}
-                onRange={handleErrorRange}
-                refreshing={errorsRefreshing}
-                onRefresh={refreshErrors}
-                onSelect={handleSelectErrorGroup}
-              />
-            ))}
         </main>
 
         <MediaDrawer
@@ -412,7 +323,6 @@ export function CockpitApp() {
           onSelect={handleSelectScreen}
           planCount={planCount}
           payrollCount={payrollCount}
-          errorCount={errorCount}
           hasRooms={rooms.length > 0}
           roomCount={roomCount}
           muted={soundMuted}

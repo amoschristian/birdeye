@@ -1,14 +1,9 @@
 {
-  "mailErrors": {
+  "olympus": {
     "enabled": true,
-    "host": "imap.gmail.com",
-    "port": 993,
-    "login": "amos.christian@hreasilygroup.com",
-    "passwordFile": "~/.config/himalaya/.app-password-hreasily",
-    "folders": ["Ops/Django", "Ops/Sentry"],
-    "intervalSeconds": 600,
-    "backfillDays": 14,
-    "ignoreSubjects": ["Category is not valid."]
+    "url": "http://127.0.0.1:9733",
+    "intervalSeconds": 60,
+    "range": "24h"
   },
   "payrollTracker": {
     "enabled": true,

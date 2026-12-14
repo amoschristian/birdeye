@@ -20,7 +20,7 @@ import jev
 from notif_importance import classify_importance
 import state
 from payroll_tracker import payroll_tracker
-from mail_errors import mail_errors
+from olympus_client import olympus_client
 from ws import router as ws_router
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(name)s: %(message)s")
@@ -180,8 +180,8 @@ async def lifespan(app: FastAPI):
     # Watch pull requests for payroll changes (polls Bitbucket, broadcasts)
     await payroll_tracker.start()
 
-    # Index the error-mail labels (IMAP backfill runs in the background)
-    await mail_errors.start()
+    # Poll Olympus for active payroll errors (broadcasts via ws.py)
+    await olympus_client.start()
 
     # Send initial calendar state to new dashboards
     from ws import broadcast_calendar
@@ -218,7 +218,7 @@ async def lifespan(app: FastAPI):
         pass
 
     await payroll_tracker.stop()
-    await mail_errors.stop()
+    await olympus_client.stop()
 
     await system_monitor.stop()
     await spotify_listener.stop()

@@ -98,14 +98,14 @@ server/
 ├── wm.py                  # focus_browser() + focus_window_by_class()
 ├── config.json            # app registry with type/icon/windowClass fields
 ├── config_loader.py       # AppConfig dataclass + Config loader
-├── db.py                  # SQLite persistence (notifications, decisions, payroll_changes, payroll_checks, error_events, mail_sync)
+├── db.py                  # SQLite persistence (notifications, decisions, payroll_changes, payroll_checks, olympus_acknowledged)
 ├── dbus_listener.py       # D-Bus notification listener thread (filters browsers)
 ├── monitor.py             # SystemMonitor — psutil CPU/RAM/Disk/Network polling (2s)
 ├── spotify.py             # SpotifyListener — MPRIS D-Bus track info + controls
 ├── cal_listener.py        # CalendarListener — D-Bus calendar event listener
 ├── notif_banner.py        # GNOME gsettings banner suppress/restore
 ├── payroll_tracker.py     # Bitbucket PR poller + payroll classifier
-├── mail_errors.py         # IMAP error-mail ingest + Django/Sentry parsers + analytics
+├── olympus_client.py      # polls Olympus /api/issues for active payroll errors
 └── requirements.txt       # fastapi, uvicorn, websockets, dbus-python, psutil
 
 dashboard/
@@ -131,7 +131,7 @@ dashboard/
 │       ├── ConnectionStatus.tsx # solid indicator + ONLINE/NO SIGNAL label
 │       ├── NotificationCard.tsx # swipeable notification row with focus feedback
 │       ├── NotificationGroup.tsx # grouped notifications with expand/collapse
-│       └── (cockpit screens live in src/cockpit/components/)
+│       └── (cockpit screens live in src/cockpit/components/, incl. HomeScreen + OlympusWidget)
 ├── vite.config.ts         # proxies /ws and /api to localhost:9732
 └── package.json           # preact, vite, tailwindcss v4, sortablejs, lucide-preact
 
@@ -164,18 +164,17 @@ The cockpit is a 1024×600 grid: status bar (64px), screens (1fr), dock (104px).
 │ DISCORD WORK              │ ● PAYROLL           4    │
 │   0 unread · All quiet    │  PRODUCT-7496 …          │
 │                           │──────────────────────────│
-│ GOOGLE CHAT               │ ● PAYROLL ERRORS   23    │
-│   0 unread · All quiet    │  /payroll/…  TypeError 4 │
+│ GOOGLE CHAT               │ ⚠ PAYROLL ERRORS    2    │
+│   0 unread · All quiet    │  /payroll/… Attribute…   │
 ├───────────────────────────┴──────────────────────────┤
-│ HOME  CI/CD  FLIGHT PLAN  PAYROLL  ERRORS  MEDIA     │ 104px dock
+│ HOME  CI/CD  FLIGHT PLAN  PAYROLL  MEDIA             │ 104px dock
 └──────────────────────────────────────────────────────┘
 ```
 
 Home is split 50/50: the two work conversation cards on the left, open payroll
-changes above payroll-scoped errors on the right. Both right-hand lists scroll.
-Tapping an error opens its occurrence list, then the individual occurrence — the
-same detail screens the Errors board uses. Screens: Home, Traffic, Rooms,
-Flight plan, Payroll (+ ticket detail), Errors (+ group + occurrence detail).
+changes on the right with the compact Olympus error widget below. The payroll
+list scrolls; the widget is a fixed strip. Screens: Home, Traffic, Rooms,
+Flight plan, Payroll (+ ticket detail).
 
 ## Provider system
 
@@ -203,7 +202,8 @@ Extension→Server messages: `{type, appId, appName, tabId, windowId, unread?, t
 - `type: 'ping'` — keepalive (every ~6s via chrome.alarms)
 
 Server→Extension: `{type:'focus', tabId, windowId, appId}` — triggered by dashboard focus click.
-Extension→Server (ack): `{type:'focus_ack', tabId, success}`
+Server→Extension: `{type:'focus_or_open', appId:'olympus', url}` — activate an existing Olympus tab or create a window.
+Extension→Server (ack): `{type:'focus_ack', tabId, success, title?}`
 
 ### Dashboard↔Server
 Dashboard→Server:
@@ -217,8 +217,8 @@ Dashboard→Server:
 - `{action:'payroll_ack', id}` — acknowledge one tracked payroll change
 - `{action:'payroll_ack_all'}` — acknowledge every unacknowledged change
 - `{action:'payroll_open', url}` — open a pull request in the desktop browser (bitbucket.org URLs only)
-- `{action:'errors_refresh'}` — read both error labels now; answers with `{type:'errors_refreshed', new}`
-- `{action:'error_group', key, days}` — occurrences of one group in the window; answers with `{type:'error_group', key, days, events}`
+- `{action:'olympus_open'}` — open Olympus: the server supplies the URL from config and asks the extension to focus an existing tab or create a window. Retained server-side; the Home widget no longer sends it (its tap only acknowledges)
+- `{action:'olympus_ack'}` — acknowledge the payroll issues the server last polled as unacknowledged (no client keys)
 
 Server→Dashboard:
 - `{type:'state', tabs, notifications, apps}` — full snapshot on connect
@@ -229,7 +229,7 @@ Server→Dashboard:
 - `{type:'spotify', available, playing, title, artist, album, artUrl, duration, position}` — Spotify state
 - `{type:'calendar', events}` — upcoming calendar events
 - `{type:'payroll_changes', changes}` — tracked payroll pull requests
-- `{type:'errors', groups, summary, status}` — error groups + per-window counts + severity/daily summary
+- `{type:'olympus_status', available, url, range, issues, occurrences, events, by_severity, unacked_issues, unacked_occurrences, top_issue, last_seen, checked_at, error}` — Olympus payroll-error status
 - `{type:'workspace_ack', workspace, success}` — workspace switch result
 
 ## D-Bus notification flow
@@ -360,83 +360,55 @@ the ones that touch payroll.
 - Only pull requests are watched, not pipeline builds: an open PR against
   `release` is the cheapest signal that a payroll change is on its way in.
 
-## Error analytics
+## Olympus payroll-error widget
 
-The Errors dock screen replaces the old Processes screen. It answers "what is
-breaking, where, and how often" from the two error-mail labels, not from the
-inbox.
+Birdeye no longer ingests error mail. Olympus (`127.0.0.1:9733`, a separate app
+in `~/dev/hre-olympus`) owns IMAP ingest, Django/Sentry parsing, issue grouping,
+resolutions and its own Errors screen.
 
-- `server/mail_errors.py` reads `Ops/Django` and `Ops/Sentry` over IMAP
-  (`imaplib`, not the Himalaya CLI: a backfill is thousands of messages and
-  per-message CLI runs cannot be split reliably). The password is the app
-  password Himalaya already uses — `~/.config/himalaya/.app-password-hreasily`,
-  read at poll time, never logged. Config lives under `mailErrors` in
-  `server/config.json`.
-- The two labels are disjoint (no shared Message-ID in a 300-message sample):
-  `Ops/Django` is the technical-500 relay plus AWS CodePipeline SNS mail;
-  `Ops/Sentry` is Sentry issue alerts. Both are read.
-- **No model calls.** Severity and endpoint are parseable exactly, and at
-  ~40–170 mails/day a model would cost more than it explains. Severity comes
-  from the relay's level (`ERROR`/`WARNING`/`CRITICAL`) or Sentry's `level` tag
-  (`fatal` → `critical`). The endpoint comes from `Request URL` (Django) or the
-  `transaction` tag / `url` tag / first Sentry frame. Environment comes from the
-  request host, the `Server Name` line, or — for a logged error, which has
-  neither — the relay's `From` address (`hregpro@` = prod, `hregpro-uat@` = uat).
-- **Grouping key is `source|endpoint|exception type`**, so thousands of
-  `InterfaceError at /payroll/rest-api/payslips/` mails are one row with a
-  count. Endpoints are normalised: numeric segments → `:id`, uuids → `:uuid`,
-  long hex/base64 tokens → `:hash`/`:token`, so a detail route does not create
-  one group per id.
-- Every event carries a **payroll flag**, set at ingest: the endpoint, culprit
-  or stack names payroll code (`payroll`, `payslip`, `payitem`, `pay_item`,
-  `pay-item`, `perquisite`, `remuneration`, `statutory`). The Home panel shows
-  only flagged groups; the Errors board keeps the full set so an infrastructure
-  error is not hidden. A frontend error is flagged when its culprit path is in
-  `src/modules/Payroll/…`, even though its endpoint is `/frontend-static`.
-- **Mail with no exception class** (`logging.error(..., exc_info=True)`, which
-  mails `[Django] ERROR: <message>` and a traceback of `None`) is grouped by a
-  normalised message signature (`_signature`: numbers → `:n`, long quoted blobs
-  collapsed). A logged 500 with no type falls back to the view named in
-  `Raised during:` rather than lumping everything into one `Error` bucket.
-- Noise is skipped, not counted: AWS SNS pipeline state changes, Sentry weekly
-  reports and Sentry digests (`… - 2 new alerts since …`). Roughly 15–20% of
-  the labels is this noise.
-- `mailErrors.ignoreSubjects` is a list of subject substrings the relay should
-  never enter the board for — the canonical case is a bare
-  `logger.error("<message>")` mail that has no stack and no request, so there is
-  nothing to group and nothing to act on ("Category is not valid." is one).
-  A matching mail is skipped at ingest, and the same phrase is deleted from
-  `error_events` at startup, so switching a rule on also clears the history it
-  was already collected into. Switching it off does not bring those rows back.
-- Django and Sentry rows for the same underlying error stay **separate groups**
-  (different source chip). Merging would double-count one incident as two
-  occurrences.
-- Storage: `error_events`, one row per mail, unique on `Message-ID`, with a
-  truncated traceback (`MAX_TRACEBACK_CHARS`, and Django's trailing
-  request/settings dump is cut). Retention 180 days. `mail_sync` stores each
-  folder's `UIDVALIDITY` and `last_uid`: Gmail renumbers UIDs when UIDVALIDITY
-  changes, and a stale `last_uid` would silently skip mail, so a changed value
-  re-reads the window.
-- The poll runs in a worker thread with **its own** `Database()` connection
-  (`sqlite3` connections are thread-bound; the shared `db` singleton belongs to
-  the event loop). Defaults: 600s interval, 14-day first backfill (~0.1s per
-  message, oldest first), 30-day window on the board.
-- Payload: `errors` carries the groups (capped at 150) with `count_24h`/`count_7d`/
-  `count_30d` in one message, so switching range costs no round trip. Counts
-  and severity totals are derived at read time (`db.get_error_groups`,
-  `db.get_error_summary`) — no counters that can drift.
-- Occurrences are fetched on demand (`error_group`), not shipped in the bundle.
-  The board is two columns: analytics on the left (total, rate, severity split,
-  daily sparkline with the peak day) and the group list on the right. The list
-  and the occurrence list both **scroll — no pager** — so nothing hides behind a
-  "next" tap. Screens: `ErrorsScreen` (board), `ErrorDetailScreen`
-  (occurrences in the selected window), `ErrorEventScreen` (message, request,
-  culprit, stack, tags).
-- Sentry alert mail carries **no event count** — it is an alert, not a digest.
-  For Sentry rows "occurrences" means alerts received; Django rows are one per
-  error mail, so their counts are exact.
-- `errors_refresh` polls both folders now and reports how many new rows landed;
-  the dock badge counts `critical` errors in the last 24h only.
+- `server/olympus_client.py` polls
+  `GET {url}/api/issues?range=24h&payroll=only&resolution=active&env=prod` every
+  60s (config `olympus` in `server/config.json`: `enabled`, `url`,
+  `intervalSeconds`, `range` — default `24h`). The HTTP call runs off the
+  request path with a 5s timeout and never raises out of the poll loop.
+- The payload is one `olympus_status` message: `available`, `url`, `range`,
+  `issues`, `occurrences`, `events`, `by_severity`, `unacked_issues`,
+  `unacked_occurrences`, `top_issue` (endpoint, exception type, severity,
+  occurrences, last_seen), `last_seen`, `checked_at`, `error`. `range` echoes
+  the configured window (e.g. `24h`) so the widget labels its counts with the
+  same span it polled. `unacked_*` count only issues whose `issue_key` is not in
+  the ack table; `top_issue` prefers the first unacked issue.
+  `available` is true only for an HTTP 200 with parseable JSON; any failure
+  becomes `available:false` plus the error text, so the widget goes muted
+  instead of showing a stale count.
+- `ws.py` registers the poller's update callback (`set_on_update`) so every poll
+  broadcasts to connected dashboards, and sends the last status on connect.
+- Home's right column is the payroll-change list plus the compact
+  `OlympusWidget` strip. The widget flashes **only** while Olympus is reachable
+  and `unacked_issues > 0`; at zero unacked issues it is calm (either "No
+  payroll errors" or, when issues exist but are acknowledged, "N known ·
+  acknowledged"), and muted when Olympus is offline.
+- The whole strip is one tap target and it only acknowledges: a tap sends
+  `{action:'olympus_ack'}` and nothing else (the widget no longer opens
+  Olympus). The message carries no issue data: the server acknowledges the keys
+  its own last poll reported as unacked, inserts them into
+  `olympus_acknowledged` (`issue_key`, `acked_at`) and re-broadcasts the rebuilt
+  payload. Acknowledging stops the flashing but does not hide the errors — the
+  strip stays calm showing "N known · acknowledged" with the top issue. It is
+  permanent per key, so the same error stays quiet while a brand-new
+  `issue_key` flashes again. Taps in the non-flashing states are a no-op.
+- The server keeps the `olympus_open` action and the extension
+  `focus_or_open` path (see below); it is simply no longer reachable from the
+  widget. If a client sends `olympus_open`, the URL comes only from server
+  config: with an extension connected, the server sends
+  `{type:'focus_or_open', appId:'olympus', url}`; the extension activates an
+  existing `127.0.0.1:9733`/`localhost:9733` tab (preferring the active one) or
+  creates a focused window, then replies `focus_ack`, and the existing
+  workspace-by-title path takes over. With no extension, the server falls back
+  to `wm.open_url(url, 'Olympus')`.
+- The extension must be reloaded in `chrome://extensions` after changing
+  `manifest.json` or `background.js`; the `9733` host permissions and the
+  `focus_or_open` handler only exist after that reload.
 
 ## Attention ranking (Jev)
 

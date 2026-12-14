@@ -1,40 +1,37 @@
-import type { AppConfig, ErrorGroup, Notification } from '../../types';
+import type { AppConfig, Notification, OlympusStatus } from '../../types';
 import { buildAppInboxes } from '../../utils/appInbox';
 import { appBrandColor } from '../../utils/appVisuals';
 import { messageText, notificationLabel, notificationSender } from '../../utils/conversations';
 import { formatRelativeTime } from '../../utils/time';
 import { repoName, unseenGroups, type PayrollGroup } from '../../utils/payrollGroups';
-import { sortGroupsByCount7d } from '../../utils/errors';
 import { ChannelIcon } from './ChannelIcon';
+import { OlympusWidget } from './OlympusWidget';
 
 interface Props {
   apps: AppConfig[];
   notifications: Notification[];
   payrollGroups: PayrollGroup[];
-  /** Payroll-scoped error groups only; the Errors screen keeps the full board. */
-  payrollErrors: ErrorGroup[];
+  olympusStatus: OlympusStatus | null;
   onOpenChannel: (appId: string) => void;
   onOpenPayroll: () => void;
   onOpenChange: (group: PayrollGroup) => void;
-  onOpenErrors: () => void;
-  onOpenError: (group: ErrorGroup) => void;
+  onAckOlympus: () => void;
 }
 
 /**
  * Half channels, half payroll: the two conversations the user actually works
- * in on the left, and on the right everything that can ship a payroll change —
- * open pull requests above, payroll errors below.
+ * in on the left, and on the right open payroll changes above the compact
+ * Olympus error widget.
  */
 export function HomeScreen({
   apps,
   notifications,
   payrollGroups,
-  payrollErrors,
+  olympusStatus,
   onOpenChannel,
   onOpenPayroll,
   onOpenChange,
-  onOpenErrors,
-  onOpenError,
+  onAckOlympus,
 }: Props) {
   const channels = buildAppInboxes(
     notifications,
@@ -44,26 +41,6 @@ export function HomeScreen({
   // Unacknowledged tickets first: they are the ones the panel exists for.
   const unseen = unseenGroups(payrollGroups);
   const latest = unseen.length > 0 ? unseen : payrollGroups;
-
-  // All payroll errors active this week; the panel scrolls.
-  const errors = sortGroupsByCount7d(payrollErrors);
-
-  const isPayrollPath = (value: string) =>
-    /payroll|payslip|payitem|pay_item|pay-item/i.test(value);
-
-  // A frontend payroll error's endpoint is the static transaction, not the
-  // module it happened in — show the file, not "/frontend-static".
-  const primaryLabel = (group: ErrorGroup) => {
-    if (group.endpoint.startsWith('(')) return group.exception_type;
-    if (isPayrollPath(group.endpoint)) return group.endpoint;
-    const file = group.sample_culprit.split('/').pop();
-    return file || group.endpoint;
-  };
-
-  const secondaryLabel = (group: ErrorGroup) => {
-    if (group.endpoint.startsWith('(')) return group.sample_culprit || 'logged error';
-    return group.exception_type;
-  };
 
   return (
     <section class="screen" aria-label="Home">
@@ -181,44 +158,7 @@ export function HomeScreen({
             </div>
           </aside>
 
-          <aside class="aside aside--errors" aria-label="Payroll errors">
-            <header class="aside__head">
-              <span class="aside__lamp aside__lamp--alert" />
-              <span class="aside__title">Payroll errors</span>
-              <span class="aside__count">{errors.length}</span>
-              <span class="spacer" />
-              <button type="button" class="aside__all" onClick={onOpenErrors}>
-                All errors ›
-              </button>
-            </header>
-
-            <div class="aside__list">
-              {errors.length === 0 ? (
-                <div class="empty">No payroll errors</div>
-              ) : (
-                errors.map((group) => (
-                  <div class="aside__row" key={group.key}>
-                    <button
-                      type="button"
-                      class="aserr"
-                      onClick={() => onOpenError(group)}
-                      aria-label={`${group.endpoint}, ${group.exception_type}, ${group.count_7d} occurrences`}
-                    >
-                      <span class={'aserr__sev aserr__sev--' + group.severity} aria-hidden="true" />
-                      <span class="aserr__body">
-                        <span class="aserr__endpoint">{primaryLabel(group)}</span>
-                        <span class="aserr__type">
-                          {secondaryLabel(group)}
-                          {group.environments.length > 0 && ` · ${group.environments.join(' · ')}`}
-                        </span>
-                      </span>
-                      <span class="aserr__count">{group.count_7d}</span>
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-          </aside>
+          <OlympusWidget status={olympusStatus} onAck={onAckOlympus} />
         </div>
       </div>
     </section>

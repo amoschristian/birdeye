@@ -53,20 +53,13 @@ class PayrollTrackerConfig:
 
 
 @dataclass
-class MailErrorsConfig:
-    """Which mailbox folders feed the error analytics board."""
+class OlympusConfig:
+    """Where Birdeye reads its payroll-error status from."""
 
     enabled: bool = False
-    host: str = "imap.gmail.com"
-    port: int = 993
-    login: str = ""
-    passwordFile: str = ""  # read at poll time, never logged
-    folders: list[str] = field(default_factory=list)
-    intervalSeconds: int = 600
-    backfillDays: int = 14
-    # Subject substrings whose mail is not an error worth tracking: content-free
-    # log lines the relay forwards with no stack or request.
-    ignoreSubjects: list[str] = field(default_factory=list)
+    url: str = "http://127.0.0.1:9733"
+    intervalSeconds: int = 60
+    range: str = "24h"
 
 
 class Config:
@@ -74,7 +67,7 @@ class Config:
         self._path = str(path)
         self.apps: dict[str, AppConfig] = {}
         self.payroll_tracker: PayrollTrackerConfig | None = None
-        self.mail_errors: MailErrorsConfig | None = None
+        self.olympus: OlympusConfig | None = None
 
     def load(self):
         try:
@@ -84,7 +77,7 @@ class Config:
             logger.warning(f"Cannot load config: {e}. Using empty config.")
             self.apps = {}
             self.payroll_tracker = None
-            self.mail_errors = None
+            self.olympus = None
             return
 
         tracker = raw.get("payrollTracker")
@@ -113,19 +106,14 @@ class Config:
                 jevThreshold=float(tracker.get("jevThreshold", 0.6)),
             )
 
-        mail = raw.get("mailErrors")
-        self.mail_errors = None
-        if isinstance(mail, dict):
-            self.mail_errors = MailErrorsConfig(
-                enabled=mail.get("enabled", False),
-                host=mail.get("host", "imap.gmail.com"),
-                port=int(mail.get("port", 993)),
-                login=mail.get("login", ""),
-                passwordFile=mail.get("passwordFile", ""),
-                folders=mail.get("folders", []),
-                intervalSeconds=int(mail.get("intervalSeconds", 600)),
-                backfillDays=int(mail.get("backfillDays", 14)),
-                ignoreSubjects=mail.get("ignoreSubjects", []),
+        olympus = raw.get("olympus")
+        self.olympus = OlympusConfig()
+        if isinstance(olympus, dict):
+            self.olympus = OlympusConfig(
+                enabled=olympus.get("enabled", False),
+                url=olympus.get("url", "http://127.0.0.1:9733"),
+                intervalSeconds=int(olympus.get("intervalSeconds", 60)),
+                range=olympus.get("range", "24h"),
             )
 
         apps_raw = raw.get("apps", {})

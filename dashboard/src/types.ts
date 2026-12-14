@@ -98,9 +98,7 @@ export type ServerMessage =
   | ServerCalendarMessage
   | ServerPayrollChangesMessage
   | ServerPayrollRefreshedMessage
-  | ServerErrorsMessage
-  | ServerErrorsRefreshedMessage
-  | ServerErrorGroupMessage;
+  | ServerOlympusMessage;
 
 export interface ClientFocusAction {
   action: 'focus';
@@ -135,7 +133,7 @@ export interface ServerWorkspaceAckMessage {
   success: boolean;
 }
 
-export type ClientMessage = ClientFocusAction | ClientMarkReadAction | ClientNotificationDeleteAction | ClientClearReadAction | ClientMarkAllReadAction | ClientSwitchWorkspaceAction | ClientSpotifyAction | ClientPayrollRefreshAction | ClientPayrollAckAction | ClientPayrollAckAllAction | ClientPayrollOpenAction | ClientErrorsRefreshAction | ClientErrorGroupAction;
+export type ClientMessage = ClientFocusAction | ClientMarkReadAction | ClientNotificationDeleteAction | ClientClearReadAction | ClientMarkAllReadAction | ClientSwitchWorkspaceAction | ClientSpotifyAction | ClientPayrollRefreshAction | ClientPayrollAckAction | ClientPayrollAckAllAction | ClientPayrollOpenAction | ClientOlympusAckAction;
 
 // ── Monitor types ─────────────────────────────────────────────────
 
@@ -211,10 +209,8 @@ export interface ClientSpotifyAction {
   value?: boolean | SpotifyLoopMode;
 }
 
-export interface ClientErrorGroupAction {
-  action: 'error_group';
-  key: string;
-  days: number;
+export interface ClientOlympusAckAction {
+  action: 'olympus_ack';
 }
 
 // ── Calendar types ────────────────────────────────────────────────
@@ -284,82 +280,33 @@ export interface ClientPayrollOpenAction {
   url: string;
 }
 
-// ── Error analytics ───────────────────────────────────────────────
+// ── Olympus payroll errors ────────────────────────────────────────
 
-export type ErrorSeverity = 'critical' | 'error' | 'warning' | 'info';
-
-/** One `source|endpoint|exception` bucket, with counts per lookback window. */
-export interface ErrorGroup {
-  key: string;
-  source: 'django' | 'sentry';
+/** The most recent active issue, for the widget's one-line summary. */
+export interface OlympusTopIssue {
   endpoint: string;
   exception_type: string;
-  severity: ErrorSeverity;
-  payroll: boolean;
-  count_24h: number;
-  count_7d: number;
-  count_30d: number;
-  first_seen: number;
+  severity: string;
+  occurrences: number;
   last_seen: number;
-  environments: string[];
-  short_ids: string[];
-  sample_value: string;
-  sample_culprit: string;
 }
 
-export interface ErrorSummary {
-  totals: Record<'24h' | '7d' | '30d', number>;
-  severity: Record<'24h' | '7d' | '30d', Partial<Record<ErrorSeverity, number>>>;
-  daily: { day: number; count: number }[];
-  groups: Record<'24h' | '7d' | '30d', number>;
-}
-
-export interface ErrorStatus {
-  syncing: boolean;
-  last_poll_at: number;
-  last_new: number;
+/** Compact status polled from Olympus; `available` is false when it is down. */
+export interface OlympusStatus {
+  available: boolean;
+  url: string;
+  range: string;
+  issues: number;
+  occurrences: number;
+  events: number;
+  by_severity: Record<string, number>;
+  /** Issues whose issue_key is not in the server's ack table. */
+  unacked_issues: number;
+  unacked_occurrences: number;
+  top_issue: OlympusTopIssue | null;
+  last_seen: number | null;
+  checked_at: number;
   error: string;
-  range_days: number;
 }
 
-export interface ErrorEvent {
-  id: number;
-  source: 'django' | 'sentry';
-  occurred_at: number;
-  received_at: number;
-  environment: string;
-  endpoint: string;
-  http_method: string;
-  exception_type: string;
-  exception_value: string;
-  severity: ErrorSeverity;
-  short_id: string;
-  issue_url: string;
-  culprit: string;
-  traceback: string;
-  request_url: string;
-  tags: string; // JSON object as stored
-}
-
-export interface ServerErrorsMessage {
-  type: 'errors';
-  groups: ErrorGroup[];
-  summary: ErrorSummary;
-  status: ErrorStatus;
-}
-
-export interface ServerErrorsRefreshedMessage {
-  type: 'errors_refreshed';
-  new: number;
-}
-
-export interface ServerErrorGroupMessage {
-  type: 'error_group';
-  key: string;
-  days: number;
-  events: ErrorEvent[];
-}
-
-export interface ClientErrorsRefreshAction {
-  action: 'errors_refresh';
-}
+export type ServerOlympusMessage = OlympusStatus & { type: 'olympus_status' };

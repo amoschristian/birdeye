@@ -14,7 +14,7 @@ from spotify import spotify_listener
 from cal_listener import calendar_listener
 import jev
 import payroll_tracker
-import mail_errors
+from olympus_client import olympus_client
 from notif_importance import classify_importance
 
 logger = logging.getLogger(__name__)
@@ -153,22 +153,16 @@ async def broadcast_payroll_changes():
     await _broadcast(_dashboard_conns, {"type": "payroll_changes", "changes": changes})
 
 
-async def broadcast_errors():
-    """Broadcast the error board: groups with per-window counts + summary."""
+async def broadcast_olympus():
+    """Broadcast the latest Olympus payroll-error status to dashboards."""
     if not _dashboard_conns:
         return
-    await _broadcast(_dashboard_conns, mail_errors.mail_errors.payload())
+    await _broadcast(_dashboard_conns, olympus_client.payload())
 
 
-async def _refresh_errors(websocket: WebSocket):
-    """Poll both folders now and tell the dashboard that asked how many landed."""
-    try:
-        new = await mail_errors.mail_errors.refresh()
-    except Exception as error:
-        logger.warning(f"error refresh failed: {error}")
-        new = 0
-    await _send(websocket, {"type": "errors_refreshed", "new": new})
-    await broadcast_errors()
+# The poller calls this after every poll, so a 60s cadence reaches every open
+# dashboard without a second timer in the websocket layer.
+olympus_client.set_on_update(broadcast_olympus)
 
 
 # ── Extension WebSocket ────────────────────────────────────────────
@@ -262,7 +256,7 @@ async def ws_dashboard(websocket: WebSocket):
     await broadcast_spotify()
     await broadcast_calendar()
     await broadcast_payroll_changes()
-    await broadcast_errors()
+    await broadcast_olympus()
 
     try:
         while True:
@@ -375,17 +369,31 @@ async def ws_dashboard(websocket: WebSocket):
                     )
                     await asyncio.to_thread(wm.open_url, url, title)
 
-            elif action == "errors_refresh":
-                # A backfill can take minutes, so the poll runs off the receive
-                # loop and answers when it is done; progressive broadcasts keep
-                # the board filling in meanwhile.
-                asyncio.create_task(_refresh_errors(websocket))
+            elif action == "olympus_ack":
+                # No client input: the server acknowledges the issue keys its
+                # own last poll reported, so a dashboard cannot silence an
+                # issue it was never shown.
+                olympus_client.ack_current()
+                await broadcast_olympus()
 
-            elif action == "error_group":
-                key = str(data.get("key") or "")
-                if key:
-                    days = int(data.get("days") or 7)
-                    await _send(websocket, mail_errors.mail_errors.group_payload(key, days))
+            elif action == "olympus_open":
+                # The URL comes only from server config: a client-supplied URL
+                # would let any dashboard string open arbitrary pages.
+                cfg = config.olympus
+                if cfg is None or not cfg.url:
+                    await _send(websocket, {"type": "focus_ack", "appId": "olympus", "success": False})
+                else:
+                    if _extension_conns:
+                        # The extension activates an existing Olympus tab, or
+                        # creates a window when none is open, then acks.
+                        await _broadcast(_extension_conns, {
+                            "type": "focus_or_open",
+                            "appId": "olympus",
+                            "url": cfg.url,
+                        })
+                    else:
+                        await asyncio.to_thread(wm.open_url, cfg.url, "Olympus")
+                    await _send(websocket, {"type": "focus_ack", "appId": "olympus", "success": True})
 
             elif action == "focus":
                 app_id = data.get("appId", "")

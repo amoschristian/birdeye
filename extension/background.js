@@ -45,6 +45,51 @@ ws.onMessage((msg) => {
       ws.send({ type: 'focus_ack', tabId: msg.tabId, appId: msg.appId, success: !err, title: msg.title });
     });
   }
+
+  if (msg.type === 'focus_or_open') {
+    const url = typeof msg.url === 'string' ? msg.url : '';
+    (async () => {
+      try {
+        const allowed =
+          url.startsWith('http://127.0.0.1:9733') ||
+          url.startsWith('http://localhost:9733');
+        if (!allowed) {
+          ws.send({ type: 'focus_ack', appId: 'olympus', success: false, title: 'Olympus' });
+          return;
+        }
+
+        const tabs = await chrome.tabs.query({
+          url: ['http://127.0.0.1:9733/*', 'http://localhost:9733/*'],
+        });
+        if (tabs.length > 0) {
+          const tab = tabs.find((candidate) => candidate.active) || tabs[0];
+          await chrome.tabs.update(tab.id, { active: true });
+          if (tab.windowId) {
+            await chrome.windows.update(tab.windowId, { focused: true });
+          }
+          ws.send({
+            type: 'focus_ack',
+            appId: 'olympus',
+            tabId: tab.id,
+            success: true,
+            title: tab.title || 'Olympus',
+          });
+          return;
+        }
+
+        const win = await chrome.windows.create({ url, focused: true });
+        ws.send({
+          type: 'focus_ack',
+          appId: 'olympus',
+          tabId: win?.tabs?.[0]?.id,
+          success: true,
+          title: 'Olympus',
+        });
+      } catch {
+        ws.send({ type: 'focus_ack', appId: 'olympus', success: false, title: 'Olympus' });
+      }
+    })();
+  }
 });
 
 function startKeepaliveAlarm() {

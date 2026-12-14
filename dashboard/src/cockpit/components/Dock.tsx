@@ -2,14 +2,13 @@ import type { SpotifyState } from '../../types';
 import { Marquee } from './Marquee';
 import { SpotifyArt } from './SpotifyArt';
 
-export type Screen = 'home' | 'traffic' | 'rooms' | 'plan' | 'payroll' | 'errors';
+export type Screen = 'home' | 'traffic' | 'rooms' | 'plan' | 'payroll';
 
 interface Props {
   screen: Screen;
   onSelect: (screen: Screen) => void;
   planCount: number;
   payrollCount: number;
-  errorCount: number;
   hasRooms: boolean;
   roomCount: number;
   muted: boolean;
@@ -24,7 +23,6 @@ export function Dock({
   onSelect,
   planCount,
   payrollCount,
-  errorCount,
   hasRooms,
   roomCount,
   muted,
@@ -100,21 +98,6 @@ export function Dock({
         </svg>
         <span class="dock__label">
           Payroll {payrollCount > 0 && <span class="dock__count">{payrollCount}</span>}
-        </span>
-      </button>
-
-      <button
-        type="button"
-        class={'dock__btn ' + (screen === 'errors' ? 'is-active' : '')}
-        onClick={() => onSelect('errors')}
-      >
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-          <line x1="12" y1="9" x2="12" y2="13" />
-          <line x1="12" y1="17" x2="12.01" y2="17" />
-        </svg>
-        <span class="dock__label">
-          Errors {errorCount > 0 && <span class="dock__count dock__count--alert">{errorCount}</span>}
         </span>
       </button>
 
