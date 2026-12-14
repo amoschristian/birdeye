@@ -1,5 +1,5 @@
 import type { PayrollChange } from '../../types';
-import { repoName, type PayrollGroup } from '../../utils/payrollGroups';
+import { groupAuthors, repoName, type PayrollGroup } from '../../utils/payrollGroups';
 import { formatRelativeTime } from '../../utils/time';
 
 interface Props {
@@ -15,6 +15,7 @@ interface Props {
  */
 export function PayrollDetailScreen({ group, onBack, onOpen }: Props) {
   const updated = Date.parse(group.updated_on) / 1000 || group.primary.created_at;
+  const authors = groupAuthors(group);
 
   return (
     <section class="screen" aria-label={`${group.ticket ?? 'Argus change'} detail`}>
@@ -31,7 +32,8 @@ export function PayrollDetailScreen({ group, onBack, onOpen }: Props) {
       <div class="detail-head">
         <span class="detail-head__title">{group.title}</span>
         <span class="detail-head__meta">
-          {group.changes[0]?.author} · updated {formatRelativeTime(updated)}
+          {authors.length > 0 ? `by ${authors.join(', ')} · ` : ''}
+          updated {formatRelativeTime(updated)}
         </span>
       </div>
 
@@ -49,6 +51,9 @@ export function PayrollDetailScreen({ group, onBack, onOpen }: Props) {
               <span class="pay__body">
                 <span class="pay__title">
                   #{change.pr_id} · {change.source_branch} → {change.destination_branch}
+                  {change.author && (
+                    <span class="pay__author"> · by {change.author}</span>
+                  )}
                 </span>
                 <span class="pay__chips">
                   <span class="pay__chip">{change.file_count} files</span>

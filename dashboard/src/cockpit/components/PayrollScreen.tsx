@@ -1,5 +1,5 @@
 import type { PayrollGroup } from '../../utils/payrollGroups';
-import { groupReason, repoName } from '../../utils/payrollGroups';
+import { groupAuthors, groupReason, repoName } from '../../utils/payrollGroups';
 import { formatRelativeTime } from '../../utils/time';
 import { pageSlice } from '../helpers';
 import { Pager } from './Pager';
@@ -41,6 +41,7 @@ export function PayrollScreen({ groups, page, onPage, onSelect }: Props) {
         ) : (
           slice.items.map((group) => {
             const reason = groupReason(group);
+            const authors = groupAuthors(group);
             const files = group.changes.reduce((total, change) => total + change.file_count, 0);
             const updated = Date.parse(group.updated_on) / 1000 || group.primary.created_at;
 
@@ -55,7 +56,12 @@ export function PayrollScreen({ groups, page, onPage, onSelect }: Props) {
                   <span class="pay__ticket">{group.ticket ?? '—'}</span>
 
                   <span class="pay__body">
-                    <span class="pay__title">{group.title}</span>
+                    <span class="pay__title">
+                      {group.title}
+                      {authors.length > 0 && (
+                        <span class="pay__author"> · by {authors.join(', ')}</span>
+                      )}
+                    </span>
                     <span class="pay__chips">
                       {group.changes.map((change) => (
                         <span class="pay__chip" key={change.id}>

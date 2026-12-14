@@ -992,6 +992,14 @@
     color: var(--ink);
   }
 
+  /* Plain text, deliberately not a chip: the author was being read as a
+     repository or file badge when it shared the chip row. */
+  .pay__author {
+    font-size: 13px;
+    line-height: 1.2;
+    color: var(--faint);
+  }
+
   .pay__chips {
     display: flex;
     align-items: center;

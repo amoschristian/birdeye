@@ -3,7 +3,7 @@ import { buildAppInboxes } from '../../utils/appInbox';
 import { appBrandColor } from '../../utils/appVisuals';
 import { messageText, notificationLabel, notificationSender } from '../../utils/conversations';
 import { formatRelativeTime } from '../../utils/time';
-import { repoName, type PayrollGroup } from '../../utils/payrollGroups';
+import { groupAuthors, repoName, type PayrollGroup } from '../../utils/payrollGroups';
 import { ChannelIcon } from './ChannelIcon';
 import { OlympusWidget } from './OlympusWidget';
 
@@ -135,24 +135,30 @@ export function HomeScreen({
               {latest.length === 0 ? (
                 <div class="empty">No Argus changes</div>
               ) : (
-                latest.map((group) => (
-                  <div class="aside__row" key={group.key}>
-                    <button
-                      type="button"
-                      class="aside__main"
-                      onClick={() => onOpenChange(group)}
-                    >
-                      <span class="aside__text">{group.title}</span>
-                      <span class="pay__chips">
-                        {group.changes.map((change) => (
-                          <span class="pay__chip" key={change.id}>
-                            {repoName(change.repo)} <b>#{change.pr_id}</b>
-                          </span>
-                        ))}
-                      </span>
-                    </button>
-                  </div>
-                ))
+                latest.map((group) => {
+                  const authors = groupAuthors(group);
+                  return (
+                    <div class="aside__row" key={group.key}>
+                      <button
+                        type="button"
+                        class="aside__main"
+                        onClick={() => onOpenChange(group)}
+                      >
+                        <span class="aside__text">{group.title}</span>
+                        {authors.length > 0 && (
+                          <span class="pay__author">by {authors.join(', ')}</span>
+                        )}
+                        <span class="pay__chips">
+                          {group.changes.map((change) => (
+                            <span class="pay__chip" key={change.id}>
+                              {repoName(change.repo)} <b>#{change.pr_id}</b>
+                            </span>
+                          ))}
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })
               )}
             </div>
           </aside>

@@ -284,7 +284,9 @@ found.
 
 - `server/argus_client.py` polls `GET {url}/api/prs` every 60s (config `argus`
   in `server/config.json`: `enabled`, `url`, `intervalSeconds`). One GET with a
-  5s timeout, and the poll never raises out of its loop.
+  5s timeout, and the poll never raises out of its loop. Argus's default
+  `/api/prs` response stays payroll-non-draft only; the board's all-PRs view is
+  `?scope=all`, which Birdeye does not use.
 - The list is mirrored into `payroll_changes` via `db.upsert_payroll_change`:
   every row Argus lists is upserted with its current metadata. Rows Argus no
   longer lists are deleted, so a merged, declined or reclassified pull request

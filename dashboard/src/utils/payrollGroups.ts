@@ -76,3 +76,8 @@ export function groupReason(group: PayrollGroup): string | null {
   const modelled = group.changes.find((change) => change.reason === 'jev' && change.jev_payroll !== null);
   return modelled ? `model ${(modelled.jev_payroll as number).toFixed(2)}` : null;
 }
+
+/** The people on a group's pull requests, once each, in group order. */
+export function groupAuthors(group: PayrollGroup): string[] {
+  return Array.from(new Set(group.changes.map((change) => change.author).filter(Boolean)));
+}
