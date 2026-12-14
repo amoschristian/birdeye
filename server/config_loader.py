@@ -29,30 +29,6 @@ class AppConfig:
 
 
 @dataclass
-class TrackedRepo:
-    """One watched repository and the paths that mean payroll in it."""
-
-    name: str  # "workspace/repo"
-    pathPatterns: list[str] = field(default_factory=list)  # substring match on changed paths
-
-
-@dataclass
-class PayrollTrackerConfig:
-    """What the payroll tracker polls, and what it counts as payroll."""
-
-    enabled: bool = False
-    repos: list[TrackedRepo] = field(default_factory=list)
-    intervalSeconds: int = 300
-    lookbackDays: int = 14
-    # Defaults for a repository that does not declare its own path patterns:
-    # the three repos keep payroll in different places.
-    pathPatterns: list[str] = field(default_factory=list)
-    keywords: list[str] = field(default_factory=list)  # substring match on title/description/branch
-    jev: bool = True  # ask Jev about PRs the rules did not match
-    jevThreshold: float = 0.6
-
-
-@dataclass
 class OlympusConfig:
     """Where Birdeye reads its payroll-error status from."""
 
@@ -62,11 +38,20 @@ class OlympusConfig:
     range: str = "24h"
 
 
+@dataclass
+class ArgusConfig:
+    """Where Birdeye reads its payroll pull requests from (Argus)."""
+
+    enabled: bool = False
+    url: str = "http://127.0.0.1:9735"
+    intervalSeconds: int = 60
+
+
 class Config:
     def __init__(self, path: str | Path = CONFIG_PATH):
         self._path = str(path)
         self.apps: dict[str, AppConfig] = {}
-        self.payroll_tracker: PayrollTrackerConfig | None = None
+        self.argus: ArgusConfig | None = None
         self.olympus: OlympusConfig | None = None
 
     def load(self):
@@ -76,34 +61,17 @@ class Config:
         except (FileNotFoundError, json.JSONDecodeError) as e:
             logger.warning(f"Cannot load config: {e}. Using empty config.")
             self.apps = {}
-            self.payroll_tracker = None
+            self.argus = None
             self.olympus = None
             return
 
-        tracker = raw.get("payrollTracker")
-        self.payroll_tracker = None
-        if isinstance(tracker, dict):
-            default_paths = tracker.get("pathPatterns", [])
-            self.payroll_tracker = PayrollTrackerConfig(
-                enabled=tracker.get("enabled", False),
-                repos=[
-                    TrackedRepo(
-                        name=entry if isinstance(entry, str) else entry.get("name", ""),
-                        pathPatterns=(
-                            default_paths
-                            if isinstance(entry, str)
-                            else entry.get("pathPatterns", default_paths)
-                        ),
-                    )
-                    for entry in tracker.get("repos", [])
-                    if (entry if isinstance(entry, str) else entry.get("name"))
-                ],
-                intervalSeconds=int(tracker.get("intervalSeconds", 300)),
-                lookbackDays=int(tracker.get("lookbackDays", 14)),
-                pathPatterns=default_paths,
-                keywords=tracker.get("keywords", []),
-                jev=tracker.get("jev", True),
-                jevThreshold=float(tracker.get("jevThreshold", 0.6)),
+        argus = raw.get("argus")
+        self.argus = ArgusConfig()
+        if isinstance(argus, dict):
+            self.argus = ArgusConfig(
+                enabled=argus.get("enabled", False),
+                url=argus.get("url", "http://127.0.0.1:9735"),
+                intervalSeconds=int(argus.get("intervalSeconds", 60)),
             )
 
         olympus = raw.get("olympus")

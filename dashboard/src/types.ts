@@ -97,7 +97,6 @@ export type ServerMessage =
   | ServerSpotifyMessage
   | ServerCalendarMessage
   | ServerPayrollChangesMessage
-  | ServerPayrollRefreshedMessage
   | ServerOlympusMessage;
 
 export interface ClientFocusAction {
@@ -133,7 +132,7 @@ export interface ServerWorkspaceAckMessage {
   success: boolean;
 }
 
-export type ClientMessage = ClientFocusAction | ClientMarkReadAction | ClientNotificationDeleteAction | ClientClearReadAction | ClientMarkAllReadAction | ClientSwitchWorkspaceAction | ClientSpotifyAction | ClientPayrollRefreshAction | ClientPayrollAckAction | ClientPayrollAckAllAction | ClientPayrollOpenAction | ClientOlympusAckAction;
+export type ClientMessage = ClientFocusAction | ClientMarkReadAction | ClientNotificationDeleteAction | ClientClearReadAction | ClientMarkAllReadAction | ClientSwitchWorkspaceAction | ClientSpotifyAction | ClientPayrollOpenAction | ClientOlympusAckAction;
 
 // ── Monitor types ─────────────────────────────────────────────────
 
@@ -248,31 +247,12 @@ export interface PayrollChange {
   matched_terms: string[];
   reason: 'path' | 'summary' | 'jev' | '';
   jev_payroll: number | null;
-  seen: boolean;
   created_at: number;
 }
 
 export interface ServerPayrollChangesMessage {
   type: 'payroll_changes';
   changes: PayrollChange[];
-}
-
-export interface ServerPayrollRefreshedMessage {
-  type: 'payroll_refreshed';
-  updated: number;
-}
-
-export interface ClientPayrollRefreshAction {
-  action: 'payroll_refresh';
-}
-
-export interface ClientPayrollAckAction {
-  action: 'payroll_ack';
-  id: number;
-}
-
-export interface ClientPayrollAckAllAction {
-  action: 'payroll_ack_all';
 }
 
 export interface ClientPayrollOpenAction {

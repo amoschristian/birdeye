@@ -3,7 +3,7 @@ import { buildAppInboxes } from '../../utils/appInbox';
 import { appBrandColor } from '../../utils/appVisuals';
 import { messageText, notificationLabel, notificationSender } from '../../utils/conversations';
 import { formatRelativeTime } from '../../utils/time';
-import { repoName, unseenGroups, type PayrollGroup } from '../../utils/payrollGroups';
+import { repoName, type PayrollGroup } from '../../utils/payrollGroups';
 import { ChannelIcon } from './ChannelIcon';
 import { OlympusWidget } from './OlympusWidget';
 
@@ -38,9 +38,8 @@ export function HomeScreen({
     apps.filter((app) => app.id !== 'calendar')
   );
 
-  // Unacknowledged tickets first: they are the ones the panel exists for.
-  const unseen = unseenGroups(payrollGroups);
-  const latest = unseen.length > 0 ? unseen : payrollGroups;
+  // Newest first: the group sort already puts the most recent ticket on top.
+  const latest = payrollGroups;
 
   return (
     <section class="screen" aria-label="Home">
@@ -121,11 +120,11 @@ export function HomeScreen({
         </div>
 
         <div class="home__side">
-          <aside class="aside" aria-label="Payroll changes">
+          <aside class="aside" aria-label="Argus changes">
             <header class="aside__head">
               <span class="aside__lamp" />
-              <span class="aside__title">Payroll</span>
-              <span class="aside__count">{unseen.length}</span>
+              <span class="aside__title">Argus</span>
+              <span class="aside__count">{payrollGroups.length}</span>
               <span class="spacer" />
               <button type="button" class="aside__all" onClick={onOpenPayroll}>
                 All changes ›
@@ -134,7 +133,7 @@ export function HomeScreen({
 
             <div class="aside__list">
               {latest.length === 0 ? (
-                <div class="empty">No payroll changes</div>
+                <div class="empty">No Argus changes</div>
               ) : (
                 latest.map((group) => (
                   <div class="aside__row" key={group.key}>

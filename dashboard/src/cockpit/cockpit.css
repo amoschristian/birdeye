@@ -119,25 +119,6 @@
     font-size: 14px;
   }
 
-  /* Icon-only action: the touch target stays 56px, the label is in aria-label. */
-  .btn--icon {
-    width: 56px;
-    padding: 0;
-    color: var(--cyan);
-  }
-
-  .btn--icon.is-busy {
-    color: var(--faint);
-  }
-
-  .btn--icon.is-busy svg {
-    animation: spin 1s linear infinite;
-  }
-
-  @keyframes spin {
-    to { transform: rotate(360deg); }
-  }
-
   .btn svg { flex: none; }
 
   /* ── Status strip ─────────────────────────────────────────── */
@@ -976,14 +957,6 @@
 
   .row[hidden] { display: none; }
 
-  .row.is-read .row__main { opacity: 0.35; }
-
-  .row.is-read .row__check {
-    color: #06101a;
-    background: var(--ok);
-    border-color: var(--ok);
-  }
-
   /* ── Payroll rows ─────────────────────────────────────────── */
 
   /* Three columns instead of the traffic row's five: the ticket key, the title
@@ -991,11 +964,6 @@
   .row--payroll .row__main {
     grid-template-columns: 116px minmax(0, 1fr) 56px;
     gap: 14px;
-  }
-
-  .row--payroll .row__check:disabled {
-    color: var(--faint);
-    cursor: default;
   }
 
   .pay__ticket {
@@ -1006,8 +974,6 @@
     letter-spacing: 0.04em;
     color: var(--amber);
   }
-
-  .row.is-read .pay__ticket { color: var(--faint); }
 
   .pay__body {
     display: flex;
@@ -1025,8 +991,6 @@
     line-height: 1.22;
     color: var(--ink);
   }
-
-  .row.is-read .pay__title { color: var(--dim); }
 
   .pay__chips {
     display: flex;

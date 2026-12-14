@@ -14,7 +14,6 @@ export interface PayrollGroup {
   /** The pull request the row opens: the backend one, else the newest. */
   primary: PayrollChange;
   title: string;
-  seen: boolean;
   updated_on: string;
 }
 
@@ -63,18 +62,13 @@ export function groupPayroll(changes: PayrollChange[]): PayrollGroup[] {
       changes: ordered,
       primary,
       title: primary.title,
-      seen: ordered.every((change) => change.seen),
       updated_on: ordered.map((change) => change.updated_on).sort().pop() ?? '',
     });
   }
 
   return groups.sort(
-    (a, b) => Number(a.seen) - Number(b.seen) || newestFirst(a.primary, b.primary) || (a.key < b.key ? 1 : -1)
+    (a, b) => newestFirst(a.primary, b.primary) || (a.key < b.key ? 1 : -1)
   );
-}
-
-export function unseenGroups(groups: PayrollGroup[]): PayrollGroup[] {
-  return groups.filter((group) => !group.seen);
 }
 
 /** Why the row is on the board, for the cases the rules did not decide. */

@@ -33,12 +33,6 @@ interface UseWebSocketReturn {
   switchWorkspace: () => void;
   goToWorkspace: (workspace: number) => void;
   payrollChanges: PayrollChange[];
-  payrollRefreshing: boolean;
-  /** The last manual refresh's result; `at` makes repeats distinguishable. */
-  payrollRefresh: { updated: number; at: number } | null;
-  refreshPayroll: () => void;
-  ackPayroll: (id: number) => void;
-  ackAllPayroll: () => void;
   openPayroll: (url: string) => void;
   olympusStatus: OlympusStatus | null;
   ackOlympus: () => void;
@@ -62,9 +56,6 @@ export function useWebSocket(host: string): UseWebSocketReturn {
   const [spotifyData, setSpotifyData] = useState<SpotifyState | null>(null);
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
   const [payrollChanges, setPayrollChanges] = useState<PayrollChange[]>([]);
-  const [payrollRefreshing, setPayrollRefreshing] = useState(false);
-  const [payrollRefresh, setPayrollRefresh] =
-    useState<{ updated: number; at: number } | null>(null);
   const [olympusStatus, setOlympusStatus] = useState<OlympusStatus | null>(null);
   const [connected, setConnected] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
@@ -160,9 +151,6 @@ export function useWebSocket(host: string): UseWebSocketReturn {
           setCalendarEvents(data.events);
         } else if (data.type === 'payroll_changes') {
           setPayrollChanges(data.changes);
-        } else if (data.type === 'payroll_refreshed') {
-          setPayrollRefreshing(false);
-          setPayrollRefresh({ updated: data.updated, at: Date.now() });
         } else if (data.type === 'olympus_status') {
           setOlympusStatus({
             available: data.available,
@@ -275,21 +263,6 @@ export function useWebSocket(host: string): UseWebSocketReturn {
     sendMessage({ action: 'spotify', ...command });
   }, [sendMessage]);
 
-  const refreshPayroll = useCallback(() => {
-    setPayrollRefreshing(true);
-    sendMessage({ action: 'payroll_refresh' });
-  }, [sendMessage]);
-
-  const ackPayroll = useCallback((id: number) => {
-    sendMessage({ action: 'payroll_ack', id });
-    setPayrollChanges((prev) => prev.map((change) => (change.id === id ? { ...change, seen: true } : change)));
-  }, [sendMessage]);
-
-  const ackAllPayroll = useCallback(() => {
-    sendMessage({ action: 'payroll_ack_all' });
-    setPayrollChanges((prev) => prev.map((change) => ({ ...change, seen: true })));
-  }, [sendMessage]);
-
   const openPayroll = useCallback((url: string) => {
     sendMessage({ action: 'payroll_open', url });
   }, [sendMessage]);
@@ -298,5 +271,5 @@ export function useWebSocket(host: string): UseWebSocketReturn {
     sendMessage({ action: 'olympus_ack' });
   }, [sendMessage]);
 
-  return { apps, tabs, notifications, payrollChanges, payrollRefreshing, payrollRefresh, refreshPayroll, monitorData, spotifyData, calendarEvents, connected, soundMuted, manualSoundMuted, toggleSoundMuted, setEventSoundMuted, markRead, deleteNotification, markAllRead, clearRead, focusApp, spotifyCommand, switchWorkspace, goToWorkspace, ackPayroll, ackAllPayroll, openPayroll, olympusStatus, ackOlympus };
+  return { apps, tabs, notifications, payrollChanges, monitorData, spotifyData, calendarEvents, connected, soundMuted, manualSoundMuted, toggleSoundMuted, setEventSoundMuted, markRead, deleteNotification, markAllRead, clearRead, focusApp, spotifyCommand, switchWorkspace, goToWorkspace, openPayroll, olympusStatus, ackOlympus };
 }

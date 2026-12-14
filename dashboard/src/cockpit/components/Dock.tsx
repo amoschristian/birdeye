@@ -97,7 +97,7 @@ export function Dock({
           <path d="M8.5 18h4a3 3 0 0 0 3-3v-.5" />
         </svg>
         <span class="dock__label">
-          Payroll {payrollCount > 0 && <span class="dock__count">{payrollCount}</span>}
+          Argus {payrollCount > 0 && <span class="dock__count">{payrollCount}</span>}
         </span>
       </button>
 

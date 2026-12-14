@@ -14,7 +14,7 @@ Chrome Extension MV3 ──WebSocket──► FastAPI ◄──WebSocket── P
      │                              psutil monitor (2s poll)
      │                              Spotify MPRIS listener
      │                              Calendar D-Bus listener
-     │                              Payroll PR tracker (Bitbucket API)
+     │                              Argus payroll board poller (127.0.0.1:9735)
      │                              serves dashboard/dist/
 ```
 
@@ -75,7 +75,7 @@ There are **no tests, no linter, no CI**. Verification is manual.
 - **Tailwind v4** — uses `@tailwindcss/vite` plugin. No `tailwind.config.js` needed.
 - **Chrome MV3 service worker** — `importScripts()` paths are relative to `background.js`, not the extension root. `chrome.alarms` is used for keepalive (survives worker termination); `setInterval` is dead after worker kill.
 - **D-Bus threading** — `dbus-python` signal handlers run in a GLib thread, bridge to asyncio via `queue.Queue` → `asyncio.Queue`.
-- **State** — Tab states are in-memory only (server restart loses them). Notifications (7-day retention) and tracked payroll pull requests (until acknowledged) are persisted in SQLite.
+- **State** — Tab states are in-memory only (server restart loses them). Notifications (7-day retention) and the mirrored payroll pull requests (Argus's open list) are persisted in SQLite.
 
 ## File structure
 
@@ -104,7 +104,7 @@ server/
 ├── spotify.py             # SpotifyListener — MPRIS D-Bus track info + controls
 ├── cal_listener.py        # CalendarListener — D-Bus calendar event listener
 ├── notif_banner.py        # GNOME gsettings banner suppress/restore
-├── payroll_tracker.py     # Bitbucket PR poller + payroll classifier
+├── argus_client.py        # polls Argus /api/prs, mirrors into payroll_changes
 ├── olympus_client.py      # polls Olympus /api/issues for active payroll errors
 └── requirements.txt       # fastapi, uvicorn, websockets, dbus-python, psutil
 
@@ -213,9 +213,6 @@ Dashboard→Server:
 - `{action:'clear_read'}` — delete all read notifications
 - `{action:'spotify', command:'play_pause'|'next'|'previous'}` — control Spotify
 - `{action:'switch_workspace', workspace}` — switch to numbered workspace
-- `{action:'payroll_refresh'}` — poll Bitbucket now; answers with `{type:'payroll_refreshed', updated}`
-- `{action:'payroll_ack', id}` — acknowledge one tracked payroll change
-- `{action:'payroll_ack_all'}` — acknowledge every unacknowledged change
 - `{action:'payroll_open', url}` — open a pull request in the desktop browser (bitbucket.org URLs only)
 - `{action:'olympus_open'}` — open Olympus: the server supplies the URL from config and asks the extension to focus an existing tab or create a window. Retained server-side; the Home widget no longer sends it (its tap only acknowledges)
 - `{action:'olympus_ack'}` — acknowledge the payroll issues the server last polled as unacknowledged (no client keys)
@@ -280,64 +277,42 @@ Dashboard shows a persistent 56px bottom strip with album art, track info, progr
 ## Payroll changes tracker
 
 The dashboard's payroll board exists so no payroll change ships unnoticed, from
-anyone. `server/payroll_tracker.py` polls Bitbucket for pull requests and keeps
-the ones that touch payroll.
+anyone. Argus (`~/dev/argus`, `127.0.0.1:9735`) owns the Bitbucket polling, the
+payroll classification (per-repo `pathPatterns`, `keywords`, then Jev),
+draft/merged/declined handling and PR self-review. Birdeye only renders what it
+found.
 
-- Config lives under `payrollTracker` in `server/config.json`: `repos`,
-  `intervalSeconds` (300), `lookbackDays` (7), `pathPatterns`, `keywords`,
-  `jev`, `jevThreshold`.
-- `repos` is a list of `{name, pathPatterns}` — payroll lives in a different
-  place in each repository, so each declares its own paths (a bare
-  `"workspace/repo"` string falls back to the top-level `pathPatterns`):
-  - `theomarshal/yuvohub` — `apps/payroll/`, `payitem`, `pay_item`. Pay logic in
-    `apps/timesheet/` is left to Jev; adding it would flood the board with
-    attendance work.
-  - `theomarshal/yuvo-web` — `payroll`, `payslip`, `payitem`. The bare token is
-    needed: `src/modules/Payroll/…` and `src/externalServices/payroll.service.js`
-    both matter, and only one of them has a `/payroll/` segment.
-  - `theomarshal/hreasily-yii` — `payroll`, `payslip`, `payitem`. 458 of its
-    payroll-named files live under `console/migrations/` and
-    `common/models`/`helpers`, so a directory pattern would miss most changes.
-- Token: `BITBUCKET_TOKEN`, else `ACCESS_TOKEN=` in `~/.ssh/bitbucket_token.token`
-  — the same access token git uses. No token, no tracker; it logs once and stays off.
-- New rows come from **open** pull requests only. The `q` query also lists
-  `MERGED` and `DECLINED` ones, because `state=` is ignored whenever `q` is
-  present and those are how a tracked row learns it shipped: merged rows are
-  marked and acknowledged in the same pass, declined ones are dropped. Neither
-  ever adds a row. The endpoint caps `pagelen` at 50.
+- `server/argus_client.py` polls `GET {url}/api/prs` every 60s (config `argus`
+  in `server/config.json`: `enabled`, `url`, `intervalSeconds`). One GET with a
+  5s timeout, and the poll never raises out of its loop.
+- The list is mirrored into `payroll_changes` via `db.upsert_payroll_change`:
+  every row Argus lists is upserted with its current metadata. Rows Argus no
+  longer lists are deleted, so a merged, declined or reclassified pull request
+  leaves the board on the next poll.
+- After every successful poll `ws.py` broadcasts `payroll_changes` (registered
+  with `argus_client.set_on_update`), so open dashboards follow within one
+  interval.
+- When Argus is unreachable the poll logs a warning and the last board stays
+  untouched — a failed poll never deletes rows.
+- Argus's review fields (`review_status`, `risk_effective`, `findings_count`,
+  …) are ignored this iteration; the board renders pull requests only.
 - The **board is open work only**. `get_payroll_changes` filters to
-  `state='OPEN'`, so a merged pull request leaves the board the moment the poll
-  sees it. The row is kept in `payroll_changes` as the record of what shipped
-  and pruned after 30 days — it is simply not something to look at any more.
-- **Drafts are excluded.** A draft pull request is not going in yet, so it adds
-  no row, and one that turns draft loses its row and its cached verdict — when
-  it is published again the same commit is judged afresh rather than skipped as
-  already seen.
-- Judged twice over, cheapest first: changed paths from the **diffstat** endpoint
-  (never the diff) matched against `pathPatterns`, then title/description/branch
-  against `keywords`. Pull requests the rules miss go to Jev (`typesafe/jev`,
-  one `noul` question) — that is what catches payroll living outside
-  `apps/payroll/`, such as a pay-related field on a shared employee model.
-- Every verdict is recorded in `payroll_checks` keyed by repo + PR + source
-  commit, so a rejected PR is not diffed and re-asked on every poll. A new
-  commit re-opens the question; if the files no longer match, the row is dropped.
-- Rows land in `payroll_changes` with the evidence that matched (`matched_paths`,
-  `matched_terms`, `reason`, `jev_payroll`) and stay until acknowledged, so an
-  open change cannot scroll away. Acknowledged rows are pruned after 30 days.
-- Three repositories are watched, one list call each per poll (14 + 6 + 4 open
-  pull requests at the time of writing, ~21 s cold, 0.7 s warm).
+  `state='OPEN'`, so a merged pull request leaves the board the moment Argus
+  stops listing it. The row is kept in `payroll_changes` as the record of what
+  shipped and pruned after 30 days. `payroll_checks` is dormant (Argus owns
+  classification now) and is left in the schema.
 - The board is grouped **by ticket**, not by pull request: yuvohub and yuvo-web
   usually carry the same `PRODUCT-####`, so one row shows every repository that
   ticket is open in as chips (`yuvohub #12000`, `yuvo-web #5435`). Grouping is
   client-side in `utils/payrollGroups.ts`; the ticket key comes from the title,
-  else the source branch, else `repo#pr`. Acknowledging acknowledges the group.
-- The board is the dock's **Payroll** screen (4 tickets per page, `Ack all` in
-  the header); the Home aside shows the newest four. Tapping a row opens the
-  ticket's detail screen, where every PR in it is its own tap target — a ticket
-  spans yuvohub and yuvo-web, so the panel cannot pick a half for the user. The
-  row's check button acknowledges the whole ticket, the check on a detail row
-  acknowledges that one PR, and `Ack ticket` in the detail header clears the
-  rest.
+  else the source branch, else `repo#pr`. Groups sort newest first, so the board
+  is simply Argus's open list grouped by ticket.
+- The board is the dock's **Payroll** screen (4 tickets per page); the dock
+  badge is the open ticket count and the Home aside shows the newest four.
+  Tapping a row opens the ticket's detail screen, where every PR in it is its
+  own tap target — a ticket spans yuvohub and yuvo-web, so the panel cannot pick
+  a half for the user — and a PR row opens that pull request in the desktop
+  browser.
 - `{action:'payroll_open', url}` runs `wm.open_url`, which opens a **new**
   browser window (a tab would land in the dashboard's own window on the panel)
   and then sends GNOME's `move-to-monitor-up/down/left/right` keystroke toward
@@ -353,10 +328,6 @@ the ones that touch payroll.
   Without that gate the keystroke moved the *dashboard* onto the primary monitor
   instead of the pull request. If the title never matches, the window stays where
   the browser put it — a wrong move is worse than no move.
-- The board's refresh button (`payroll_refresh`) runs `poll_once` immediately
-  instead of waiting for the timer, then reports the number of rows that moved.
-  One poll at a time: the tracker holds a lock, so a manual refresh during a
-  timer pass waits rather than stacking a second run.
 - Only pull requests are watched, not pipeline builds: an open PR against
   `release` is the cheapest signal that a payroll change is on its way in.
 

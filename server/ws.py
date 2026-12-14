@@ -13,7 +13,7 @@ from monitor import system_monitor
 from spotify import spotify_listener
 from cal_listener import calendar_listener
 import jev
-import payroll_tracker
+from argus_client import argus_client
 from olympus_client import olympus_client
 from notif_importance import classify_importance
 
@@ -135,21 +135,11 @@ async def broadcast_calendar():
     await _broadcast(_dashboard_conns, payload)
 
 
-async def _refresh_payroll(websocket: WebSocket):
-    """Poll Bitbucket now and tell the dashboard that asked how it went."""
-    try:
-        updated = await payroll_tracker.refresh()
-    except Exception as error:
-        logger.warning(f"payroll refresh failed: {error}")
-        updated = 0
-    await _send(websocket, {"type": "payroll_refreshed", "updated": updated})
-
-
 async def broadcast_payroll_changes():
     """Broadcast the payroll board: unacknowledged changes first, then history."""
     if not _dashboard_conns:
         return
-    changes = [payroll_tracker.payload(change) for change in db.get_payroll_changes()]
+    changes = [argus_client.payload(change) for change in db.get_payroll_changes()]
     await _broadcast(_dashboard_conns, {"type": "payroll_changes", "changes": changes})
 
 
@@ -163,6 +153,7 @@ async def broadcast_olympus():
 # The poller calls this after every poll, so a 60s cadence reaches every open
 # dashboard without a second timer in the websocket layer.
 olympus_client.set_on_update(broadcast_olympus)
+argus_client.set_on_update(broadcast_payroll_changes)
 
 
 # ── Extension WebSocket ────────────────────────────────────────────
@@ -336,21 +327,6 @@ async def ws_dashboard(websocket: WebSocket):
                     spotify_listener.send_command(
                         command, data.get("position_ms"), data.get("value")
                     )
-
-            elif action == "payroll_refresh":
-                # The poll can take seconds on a cold cache, so it runs in its
-                # own task and answers when it is done instead of holding this
-                # connection's receive loop.
-                asyncio.create_task(_refresh_payroll(websocket))
-
-            elif action == "payroll_ack":
-                change_id = data.get("id")
-                if change_id is not None and db.ack_payroll_change(int(change_id)):
-                    await broadcast_payroll_changes()
-
-            elif action == "payroll_ack_all":
-                if db.ack_all_payroll_changes() > 0:
-                    await broadcast_payroll_changes()
 
             elif action == "payroll_open":
                 # Opening the PR is the one thing this panel cannot render, so

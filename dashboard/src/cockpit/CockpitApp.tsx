@@ -15,7 +15,7 @@ import { RoomsScreen } from './components/RoomsScreen';
 import { roomGroupCounts, type RoomGroupCount } from '../utils/rooms';
 import { PayrollScreen } from './components/PayrollScreen';
 import { PayrollDetailScreen } from './components/PayrollDetailScreen';
-import { groupPayroll, unseenGroups, type PayrollGroup } from '../utils/payrollGroups';
+import { groupPayroll, type PayrollGroup } from '../utils/payrollGroups';
 import { CalendarScreen } from './components/CalendarScreen';
 import { StatusBar, type Condition } from './components/StatusBar';
 import { MediaDrawer } from './components/MediaDrawer';
@@ -39,9 +39,6 @@ export function CockpitApp() {
     apps,
     notifications,
     payrollChanges,
-    payrollRefreshing,
-    payrollRefresh,
-    refreshPayroll,
     olympusStatus,
     ackOlympus,
     monitorData,
@@ -53,8 +50,6 @@ export function CockpitApp() {
     markAllRead,
     focusApp,
     goToWorkspace,
-    ackPayroll,
-    ackAllPayroll,
     openPayroll,
     spotifyCommand,
   } = useWebSocket(window.location.host);
@@ -85,16 +80,6 @@ export function CockpitApp() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!payrollRefresh) return;
-    const { updated } = payrollRefresh;
-    showToast(
-      updated === 0
-        ? 'Payroll board is up to date'
-        : `${updated} payroll change${updated === 1 ? '' : 's'} found`
-    );
-  }, [payrollRefresh, showToast]);
-
   const unread = useMemo(
     () => notifications.filter((notification) => !notification.is_read),
     [notifications]
@@ -114,7 +99,7 @@ export function CockpitApp() {
   const roomCount = rooms.reduce((total, room) => total + room.count, 0);
   // One row per ticket: yuvohub and yuvo-web carry the same PRODUCT-####.
   const payrollGroups = useMemo(() => groupPayroll(payrollChanges), [payrollChanges]);
-  const payrollCount = useMemo(() => unseenGroups(payrollGroups).length, [payrollGroups]);
+  const payrollCount = payrollGroups.length;
   const selectedGroup =
     selectedTicket === null ? null : payrollGroups.find((group) => group.key === selectedTicket) ?? null;
   const planCount = useMemo(() => {
@@ -187,21 +172,6 @@ export function CockpitApp() {
   const handleOpenPullRequest = (change: PayrollChange) => {
     openPayroll(change.url);
     showToast(`Opening ${change.repo.split('/').pop()} #${change.pr_id}`);
-  };
-
-  const handleAckPayroll = (group: PayrollGroup) => {
-    for (const change of group.changes) ackPayroll(change.id);
-    showToast(`Acknowledged ${group.ticket ?? 'change'}`);
-  };
-
-  const handleAckPullRequest = (id: number) => {
-    ackPayroll(id);
-    showToast('Acknowledged');
-  };
-
-  const handleAckAllPayroll = () => {
-    ackAllPayroll();
-    showToast('All changes acknowledged');
   };
 
   const handleSelectScreen = (next: Screen) => {
@@ -290,22 +260,13 @@ export function CockpitApp() {
                 group={selectedGroup}
                 onBack={() => setSelectedTicket(null)}
                 onOpen={handleOpenPullRequest}
-                onAck={(group) => {
-                  handleAckPayroll(group);
-                  setSelectedTicket(null);
-                }}
-                onAckOne={handleAckPullRequest}
               />
             ) : (
               <PayrollScreen
                 groups={payrollGroups}
                 page={payrollPage}
                 onPage={setPayrollPage}
-                refreshing={payrollRefreshing}
-                onRefresh={refreshPayroll}
                 onSelect={handleSelectTicket}
-                onAck={handleAckPayroll}
-                onAckAll={handleAckAllPayroll}
               />
             ))}
 

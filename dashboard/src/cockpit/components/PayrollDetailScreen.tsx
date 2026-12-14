@@ -6,8 +6,6 @@ interface Props {
   group: PayrollGroup;
   onBack: () => void;
   onOpen: (change: PayrollChange) => void;
-  onAck: (group: PayrollGroup) => void;
-  onAckOne: (id: number) => void;
 }
 
 /**
@@ -15,11 +13,11 @@ interface Props {
  * yuvo-web, so the board cannot decide for the user which half to open — this
  * is where both halves are offered, each as its own tap target.
  */
-export function PayrollDetailScreen({ group, onBack, onOpen, onAck, onAckOne }: Props) {
+export function PayrollDetailScreen({ group, onBack, onOpen }: Props) {
   const updated = Date.parse(group.updated_on) / 1000 || group.primary.created_at;
 
   return (
-    <section class="screen" aria-label={`${group.ticket ?? 'Payroll change'} detail`}>
+    <section class="screen" aria-label={`${group.ticket ?? 'Argus change'} detail`}>
       <header class="screen__head">
         <button type="button" class="btn btn--sm" onClick={onBack}>
           ‹ Back
@@ -28,13 +26,6 @@ export function PayrollDetailScreen({ group, onBack, onOpen, onAck, onAckOne }: 
         <span class="screen__count">{group.changes.length} pull request{group.changes.length === 1 ? '' : 's'}</span>
 
         <span class="spacer" />
-
-        <button type="button" class="btn btn--sm" disabled={group.seen} onClick={() => onAck(group)}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="20 6 9 17 4 12" />
-          </svg>
-          Ack ticket
-        </button>
       </header>
 
       <div class="detail-head">
@@ -78,18 +69,6 @@ export function PayrollDetailScreen({ group, onBack, onOpen, onAck, onAckOne }: 
               </span>
 
               <span class="row__time">Open ›</span>
-            </button>
-
-            <button
-              type="button"
-              class="row__check"
-              aria-label={`Acknowledge ${repoName(change.repo)} ${change.pr_id}`}
-              disabled={change.seen}
-              onClick={() => onAckOne(change.id)}
-            >
-              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="20 6 9 17 4 12" />
-              </svg>
             </button>
           </div>
         ))}

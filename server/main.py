@@ -19,7 +19,7 @@ from cal_listener import calendar_listener
 import jev
 from notif_importance import classify_importance
 import state
-from payroll_tracker import payroll_tracker
+from argus_client import argus_client
 from olympus_client import olympus_client
 from ws import router as ws_router
 
@@ -177,8 +177,8 @@ async def lifespan(app: FastAPI):
 
     calendar_bridge_task = asyncio.create_task(_bridge_calendar())
 
-    # Watch pull requests for payroll changes (polls Bitbucket, broadcasts)
-    await payroll_tracker.start()
+    # Poll Argus for payroll pull requests (mirrors into payroll_changes, broadcasts via ws.py)
+    await argus_client.start()
 
     # Poll Olympus for active payroll errors (broadcasts via ws.py)
     await olympus_client.start()
@@ -217,7 +217,7 @@ async def lifespan(app: FastAPI):
     except asyncio.CancelledError:
         pass
 
-    await payroll_tracker.stop()
+    await argus_client.stop()
     await olympus_client.stop()
 
     await system_monitor.stop()
