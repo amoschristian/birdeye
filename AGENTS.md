@@ -24,7 +24,7 @@ Server binds `0.0.0.0:9732`. Dashboard at `http://<ip>:9732` on LAN (1024×600 t
 
 ## Design system
 
-**Iris Cockpit** — navy/amber/cyan telemetry console aesthetic. Live stylesheet is `dashboard/src/cockpit/cockpit.css`; `:root` tokens: hull `#050910`, panel `#0b1420`, ink `#e9f2f8`, amber `#ffa23a` (counts, clock, values, primary/active fills with `#06101a` text), cyan `#58d2f0` (focus and live identifiers), alert `#ff4b3b`, ok `#5be0a5`. Solid-lit status indicators (no glow, no bloom, no drop shadows). Bundled Space Grotesk (structure) and JetBrains Mono (data) via `dashboard/src/fonts.css`. See `DESIGN.md` for full token reference.
+**Iris Cockpit** — warm-charcoal/muted-teal telemetry console aesthetic aligned with the shared Argus/Olympus "Calm ops ledger" theme. Live stylesheet is `dashboard/src/cockpit/cockpit.css`; `:root` tokens: hull `#191b1d`, panel `#212428`, ink `#eceee9`, amber `#63b8a6` (teal accent: counts, clock, values, primary/active fills with `#101211` text), cyan `#63b8a6` (same teal accent: focus and live identifiers), alert `#d1665f`, ok `#93bd7d`. Solid-lit status indicators (no glow, no bloom, no drop shadows). Bundled Space Grotesk (structure) and JetBrains Mono (data) via `dashboard/src/fonts.css`. See `DESIGN.md` for full token reference.
 
 ## Quick start
 
