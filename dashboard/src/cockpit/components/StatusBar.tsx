@@ -1,35 +1,27 @@
 import { useEffect, useState } from 'preact/hooks';
-import type { CalendarEvent, MonitorData } from '../../types';
-import { clockTime, formatRate, pad } from '../helpers';
+import type { CalendarEvent } from '../../types';
+import { pad } from '../helpers';
+import { ScheduleMarquee } from './ScheduleMarquee';
 
 export type Condition = 'red' | 'warn' | 'ok';
 
 interface Props {
-  monitor: MonitorData | null;
   events: CalendarEvent[];
+  connected: boolean;
+  chatUnseen: number;
+  soundMuted: boolean;
   onWorkspace: (workspace: number) => void;
+  onToggleSoundMute: () => void;
 }
 
-function Mini({ label, value }: { label: string; value?: number }) {
-  const percent = Math.max(0, Math.min(100, value ?? 0));
-  const lit = Math.round((percent / 100) * 8);
-
-  return (
-    <span class="mini">
-      <span class="mini__top">
-        <span class="mini__label">{label}</span>
-        <span class="mini__value">{value === undefined ? '—' : Math.round(percent) + '%'}</span>
-      </span>
-      <span class="mini__bar" aria-hidden="true">
-        {Array.from({ length: 8 }, (_, index) => (
-          <i key={index} class={index < lit ? 'on' : ''} />
-        ))}
-      </span>
-    </span>
-  );
-}
-
-export function StatusBar({ monitor, events, onWorkspace }: Props) {
+export function StatusBar({
+  events,
+  connected,
+  chatUnseen,
+  soundMuted,
+  onWorkspace,
+  onToggleSoundMute,
+}: Props) {
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -37,57 +29,57 @@ export function StatusBar({ monitor, events, onWorkspace }: Props) {
     return () => clearInterval(interval);
   }, []);
 
-  const nowMs = now.getTime();
-  const next = events
-    .filter((event) => event.end * 1000 > nowMs)
-    .sort((a, b) => a.start - b.start)[0];
-  const isNow = next ? next.start * 1000 <= nowMs : false;
-
   return (
     <header class="status">
-      <button
-        type="button"
-        class="ws__btn"
-        onClick={() => onWorkspace(1)}
-        title="Switch to workspace 1"
-        aria-label="Switch to workspace 1"
-      >
-        WORK
-      </button>
+      <div class="status__left">
+        <button
+          type="button"
+          class="ws__btn"
+          onClick={() => onWorkspace(1)}
+          title="Switch to workspace 1"
+          aria-label="Switch to workspace 1"
+        >
+          WORK
+        </button>
 
-      <span class="status__clock mono">
-        {pad(now.getHours())}:{pad(now.getMinutes())}
-      </span>
-
-      <span class="status__seam" />
-
-      <div class="monitor" aria-label="System monitor">
-        <Mini label="CPU" value={monitor?.cpu} />
-        <Mini label="RAM" value={monitor?.ram.percent} />
-        <Mini label="DISK" value={monitor?.disk.percent} />
-        <span class="mini mini--net">
-          <span class="mini__top">
-            <span class="mini__label">NET</span>
-          </span>
-          <span class="mini__rates">
-            {monitor ? `↓ ${formatRate(monitor.net.dl)} · ↑ ${formatRate(monitor.net.ul)}` : '—'}
-          </span>
+        <span class="status__clock mono">
+          {pad(now.getHours())}:{pad(now.getMinutes())}
         </span>
+
+        {!connected && <span class="status__item status__item--alert">OFFLINE</span>}
       </div>
 
-      <span class="spacer" />
+      <ScheduleMarquee events={events} />
 
-      {next ? (
-        <span class={'next-event' + (isNow ? ' is-now' : '')}>
-          <span class="next-event__label">{isNow ? 'Now' : 'Next'}</span>
-          <span class="next-event__time">
-            {isNow ? 'until ' + clockTime(next.end) : clockTime(next.start)}
-          </span>
-          <span class="next-event__name">{next.summary}</span>
-        </span>
-      ) : (
-        <span class="status__item status__item--muted">No upcoming</span>
-      )}
+      <div class="status__right">
+        {chatUnseen > 0 && (
+          <p class="unseen" role="status" aria-live="polite">
+            <span class="unseen__dot" aria-hidden="true" />
+            <b>{chatUnseen}</b> chat unseen
+          </p>
+        )}
+        <button
+          type="button"
+          class="icon-btn"
+          aria-pressed={soundMuted}
+          aria-label={soundMuted ? 'Unmute sounds' : 'Mute sounds'}
+          title={soundMuted ? 'Unmute sounds' : 'Mute sounds'}
+          onClick={onToggleSoundMute}
+        >
+          {soundMuted ? (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" />
+              <path d="M10.3 21a1.9 1.9 0 0 0 3.4 0" />
+              <line x1="3" y1="3" x2="21" y2="21" />
+            </svg>
+          ) : (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" />
+              <path d="M10.3 21a1.9 1.9 0 0 0 3.4 0" />
+            </svg>
+          )}
+        </button>
+      </div>
     </header>
   );
 }

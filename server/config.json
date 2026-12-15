@@ -11,6 +11,11 @@
     "url": "http://127.0.0.1:9735",
     "intervalSeconds": 60
   },
+  "hera": {
+    "enabled": true,
+    "url": "http://127.0.0.1:6006",
+    "intervalSeconds": 300
+  },
   "apps": {
     "calendar": {
       "name": "Calendar",
@@ -39,7 +44,8 @@
       "icon": "\ud83d\udcbc",
       "enabled": true,
       "matchKeywords": [],
-      "sound": "default"
+      "sound": "default",
+      "selfSenders": ["amos.christian"]
     },
     "google-chat": {
       "name": "Google Chat",
@@ -67,7 +73,8 @@
           "rooms": ["Notification"]
         }
       ],
-      "sound": "default"
+      "sound": "default",
+      "selfSenders": ["Amos Christian"]
     }
   }
 }

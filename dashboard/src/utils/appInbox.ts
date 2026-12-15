@@ -40,7 +40,11 @@ function byAttentionThenRecency(a: Notification, b: Notification): number {
   return b.created_at - a.created_at;
 }
 
-export function buildAppInboxes(notifications: Notification[], apps: AppConfig[]): AppInbox[] {
+export function buildAppInboxes(
+  notifications: Notification[],
+  apps: AppConfig[],
+  primaryUnreadByApp?: Record<string, number> | null
+): AppInbox[] {
   return orderApps(apps).map((app) => {
     const unread: Notification[] = [];
     const read: Notification[] = [];
@@ -56,12 +60,16 @@ export function buildAppInboxes(notifications: Notification[], apps: AppConfig[]
     unread.sort(byAttentionThenRecency);
     read.sort((a, b) => b.created_at - a.created_at);
 
+    const serverCount = primaryUnreadByApp?.[app.id];
+    const unreadCount =
+      typeof serverCount === 'number' ? serverCount : unread.length;
+
     return {
       appId: app.id,
       appName: app.name,
       unread,
       read,
-      unreadCount: unread.length,
+      unreadCount,
       importantCount: unread.filter((notification) => notification.is_important).length,
     };
   });

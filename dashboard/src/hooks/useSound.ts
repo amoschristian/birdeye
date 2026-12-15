@@ -67,26 +67,48 @@ export function useSound() {
   const play = useCallback((soundKey: string) => {
     if (_manualMuted || _eventMuted) return;
 
-    const path = SOUNDS[soundKey] || SOUNDS.default;
-    const audio = new Audio(path);
-    audio.volume = 0.3;
-    audio.play()
-      .then(() => {
-        _audioUnlocked = true;
-      })
-      .catch(() => {
-        // Autoplay blocked (no user gesture yet). Unlock on the next tap so
-        // later notifications can play — but never replay this sound: that
-        // tap might be the MUTE button (pointerdown fires before click).
-        if (!_audioUnlocked) {
-          console.warn('Birdeye: audio autoplay blocked — tap the dashboard to unlock sounds');
-          const unlock = () => {
-            _audioUnlocked = true;
-            document.removeEventListener('pointerdown', unlock);
-          };
-          document.addEventListener('pointerdown', unlock, { once: true });
+    const unlockAutoplay = () => {
+      // Autoplay blocked (no user gesture yet). Unlock on the next tap so
+      // later notifications can play — but never replay this sound: that
+      // tap might be the MUTE button (pointerdown fires before click).
+      if (!_audioUnlocked) {
+        console.warn('Birdeye: audio autoplay blocked — tap the dashboard to unlock sounds');
+        const unlock = () => {
+          _audioUnlocked = true;
+          document.removeEventListener('pointerdown', unlock);
+        };
+        document.addEventListener('pointerdown', unlock, { once: true });
+      }
+    };
+
+    const attempt = (path: string, isFallback: boolean) => {
+      const audio = new Audio(path);
+      let fellBack = false;
+      const fallback = () => {
+        if (fellBack) return;
+        fellBack = true;
+        if (!isFallback && path !== SOUNDS.default) {
+          attempt(SOUNDS.default, true);
         }
-      });
+      };
+      audio.addEventListener('error', fallback, { once: true });
+      audio.volume = 0.3;
+      audio.play()
+        .then(() => {
+          _audioUnlocked = true;
+        })
+        .catch((error: DOMException) => {
+          if (error && error.name === 'NotAllowedError') {
+            unlockAutoplay();
+            return;
+          }
+          // Missing/unsupported named sound (e.g. 404): fall back to default.
+          fallback();
+        });
+    };
+
+    const path = SOUNDS[soundKey] || SOUNDS.default;
+    attempt(path, path === SOUNDS.default);
   }, []);
 
   return {

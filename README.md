@@ -1,4 +1,4 @@
-# Birdeye
+# Iris
 
 **Attention center for a 7-inch touchscreen** — notifications from browser tabs and native apps, todos, system resources, Spotify, and calendar events. All always visible on a dedicated secondary panel. No tab switching, no phone checking.
 
@@ -32,7 +32,7 @@
 
 ## Design
 
-**Mission Control** aesthetic — deep navy backgrounds, amber telemetry values, cyan active states. Solid-lit status indicators. Large type scaled for arm's-length reading on a 7-inch panel. Zero glow, zero bloom, zero drop shadows. See `DESIGN.md` for full design system.
+**Iris Cockpit** aesthetic — deep navy hull (`#050910`), amber telemetry values and primary fills (`#ffa23a`), cyan focus and live identifiers (`#58d2f0`). Solid-lit status indicators. Large type scaled for arm's-length reading on a 7-inch panel. Zero glow, zero bloom, zero drop shadows. See `DESIGN.md` for full design system.
 
 ## Architecture
 
@@ -100,7 +100,7 @@ Open `http://<server-ip>:9732` on your touchscreen. Load the Chrome extension fr
 extension/       Chrome MV3 extension
 server/          FastAPI + WebSocket server
 dashboard/       Preact + Vite + Tailwind v4 dashboard
-DESIGN.md        Mission Control design system
+DESIGN.md        Iris Cockpit design system
 PRODUCT.md       Product context and principles
 docs/            Historical implementation plans
 run.sh           Build + start script

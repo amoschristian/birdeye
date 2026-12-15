@@ -12,13 +12,13 @@ A single software engineer at a multi-monitor Linux (GNOME/Ubuntu) desktop, with
 
 ## Product Purpose
 
-Birdeye is an **attention center** — a persistent, glanceable companion display that aggregates notifications from browser tabs and native desktop apps, plus todos. It surfaces everything competing for the user's attention so they can triage without breaking flow on their primary workspace.
+Iris is an **attention center** — a persistent, glanceable companion display that aggregates notifications from browser tabs and native desktop apps, plus todos. It surfaces everything competing for the user's attention so they can triage without breaking flow on their primary workspace.
 
 Success means the user never needs to pick up their phone or Alt-Tab through browser tabs to see what needs attention.
 
 ## Positioning
 
-An always-visible secondary display dedicated to awareness, not a notification popup tray or a phone. Unlike phone notifications (which demand picking up a device and switching context) or desktop notification toasts (which vanish), Birdeye lives on a permanently mounted touchscreen where everything is glanceable and actionable in-place. It centralizes what would otherwise be scattered across browser tabs, desktop clients, and mobile apps.
+An always-visible secondary display dedicated to awareness, not a notification popup tray or a phone. Unlike phone notifications (which demand picking up a device and switching context) or desktop notification toasts (which vanish), Iris lives on a permanently mounted touchscreen where everything is glanceable and actionable in-place. It centralizes what would otherwise be scattered across browser tabs, desktop clients, and mobile apps.
 
 ## Operating Context
 
@@ -69,7 +69,7 @@ An always-visible secondary display dedicated to awareness, not a notification p
 
 ## Brand Commitments
 
-None binding. The name "Birdeye," the Tokyo Night dark color palette, and emoji app icons are all incidental choices open to change.
+None binding. The name "Iris," the cockpit dark color palette, and emoji app icons are all incidental choices open to change.
 
 ## Evidence on Hand
 

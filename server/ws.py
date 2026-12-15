@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import logging
 from datetime import datetime, timedelta
@@ -7,7 +8,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 import room_scope
 import state
 import wm
-from db import db
+from db import db, extension_chat_event_key
 from config_loader import config
 from monitor import system_monitor
 from spotify import spotify_listener
@@ -15,6 +16,7 @@ from cal_listener import calendar_listener
 import jev
 from argus_client import argus_client
 from olympus_client import olympus_client
+from hera_client import hera_client
 from notif_importance import classify_importance
 
 logger = logging.getLogger(__name__)
@@ -48,6 +50,165 @@ async def _broadcast(conns: set[WebSocket], payload: dict):
         conns.discard(conn)
 
 
+def compute_unread() -> dict:
+    """Server-side unread counts.
+
+    Browser apps with a fresh extension chat snapshot use the snapshot as the
+    source of truth (title count authoritative, else conversation sum), while
+    notification rows remain the fallback for native apps and stale/missing
+    extension snapshots. Room-scoped unread is split out from primary unread so
+    configured noise rooms never inflate a channel card.
+    """
+    row_counts = db.get_unread_counts_per_app()
+    unread_by_app: dict[str, int] = {}
+    primary_unread_by_app: dict[str, int] = {}
+    unread_by_room: dict[str, int] = {}
+
+    for app in config.get_enabled():
+        app_id = app.id
+        fresh = state.fresh_chat_tabs(app_id) if app.type == "browser" else []
+        if fresh:
+            tab = max(fresh, key=lambda t: t.chat_updated_at or 0)
+            total = state.snapshot_unread(tab)
+            noise_total = 0
+            for conversation in tab.conversations:
+                unread = conversation.get("unread")
+                if (
+                    isinstance(unread, bool)
+                    or not isinstance(unread, int)
+                    or unread <= 0
+                ):
+                    continue
+                group = room_scope.room_group(app, str(conversation.get("name") or ""))
+                if group:
+                    key = f"{app_id}:{group.get('key', '')}"
+                    unread_by_room[key] = unread_by_room.get(key, 0) + unread
+                    noise_total += unread
+            unread_by_app[app_id] = total
+            primary_unread_by_app[app_id] = max(0, total - noise_total)
+        else:
+            total = int(row_counts.get(app_id, 0))
+            unread_by_app[app_id] = total
+            noise_total = 0
+            if total:
+                for notification in db.get_unread_for_app(app_id):
+                    group = room_scope.room_group(app, notification.summary)
+                    if group:
+                        key = f"{app_id}:{group.get('key', '')}"
+                        unread_by_room[key] = unread_by_room.get(key, 0) + 1
+                        noise_total += 1
+            primary_unread_by_app[app_id] = max(0, total - noise_total)
+
+    return {
+        "unreadByApp": unread_by_app,
+        "primaryUnreadByApp": primary_unread_by_app,
+        "unreadByRoom": unread_by_room,
+    }
+
+
+def _conversation_dedupe_key(app_id: str, conversation: str, sender: str, snippet: str) -> str:
+    digest = hashlib.sha1(f"{sender or ''}\n{snippet}".encode("utf-8")).hexdigest()
+    normalized = " ".join(str(conversation or "").split()).lower()
+    return f"{app_id}|{normalized}|{digest}"
+
+
+def _synthetic_summary(conversation: str, sender: str) -> str:
+    conv = str(conversation or "").strip()
+    send = str(sender or "").strip()
+    if send and conv and send.lower() != conv.lower():
+        return f"{send} ({conv})"
+    return send or conv
+
+
+def _ingest_chat_snippets(app_cfg, data: dict):
+    """Create rows only for conversation snippets with unread and a new dedupe key."""
+    created = []
+    seen_keys = set()
+    for item in data.get("conversations") or []:
+        if not isinstance(item, dict):
+            continue
+        raw_unread = item.get("unread")
+        if (
+            isinstance(raw_unread, bool)
+            or not isinstance(raw_unread, (int, float))
+            or raw_unread <= 0
+        ):
+            continue
+        snippet = str(item.get("snippet") or "").strip()
+        conversation = str(item.get("name") or "").strip()
+        if not snippet or not conversation:
+            continue
+        sender = str(item.get("sender") or "").strip()
+        key = _conversation_dedupe_key(app_cfg.id, conversation, sender, snippet)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        summary = _synthetic_summary(conversation, sender)
+        is_important = classify_importance(
+            app_cfg.id, app_cfg.name, summary, snippet
+        )
+        notification = db.create_notification(
+            app_id=app_cfg.id,
+            app_name=app_cfg.name,
+            summary=summary,
+            body=snippet,
+            is_important=is_important,
+            dedupe_key=key,
+        )
+        if notification:
+            created.append(notification)
+    return created
+
+
+def _coerce_event_ts_ms(raw) -> float | None:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    value = float(raw)
+    if value <= 0:
+        return None
+    # Extension contract is milliseconds; tolerate second-precision senders.
+    if value < 1e12:
+        value *= 1000.0
+    return value
+
+
+def _clean_event_text(raw, max_len: int) -> str:
+    return " ".join(str(raw or "").split()).strip()[:max_len]
+
+
+def _ingest_chat_events(app_cfg, events: list):
+    inserted = []
+    for item in events[:50]:
+        if not isinstance(item, dict):
+            continue
+        snippet = _clean_event_text(item.get("snippet"), 200)
+        if not snippet:
+            continue
+        sender = _clean_event_text(item.get("sender"), 80)
+        conversation = _clean_event_text(item.get("conversation"), 120) or sender or "Chat"
+        event_ts = _coerce_event_ts_ms(item.get("ts", item.get("event_ts")))
+        if event_ts is None:
+            continue
+        kind = "reaction" if item.get("kind") == "reaction" else "message"
+        key = extension_chat_event_key(
+            app_cfg.id, conversation, sender, event_ts, snippet
+        )
+        mine = bool(item.get("mine")) or app_cfg.is_self_sender(sender)
+        row = db.insert_chat_event(
+            app_id=app_cfg.id,
+            conversation=conversation,
+            sender=sender,
+            snippet=snippet,
+            event_ts=event_ts,
+            kind=kind,
+            mine=mine,
+            dedupe_key=key,
+        )
+        if row:
+            inserted.append(row)
+    return inserted
+
+
 async def broadcast_state():
     """Send full state snapshot to all dashboard connections."""
     tabs_list = [t.model_dump() for t in state.get_all()]
@@ -58,6 +219,8 @@ async def broadcast_state():
         "tabs": tabs_list,
         "notifications": notif_list,
         "apps": apps_list,
+        "chat_events": db.get_chat_events(limit=100),
+        **compute_unread(),
     }
     await _broadcast(_dashboard_conns, payload)
 
@@ -72,6 +235,7 @@ async def broadcast_tabs():
         "type": "tabs",
         "tabs": tabs_list,
         "apps": apps_list,
+        **compute_unread(),
     }
     await _broadcast(_dashboard_conns, payload)
 
@@ -81,6 +245,7 @@ async def broadcast_notification(notification):
     payload = {
         "type": "notification",
         "notification": jev.notification_payload(notification),
+        **compute_unread(),
     }
     await _broadcast(_dashboard_conns, payload)
 
@@ -90,6 +255,7 @@ async def broadcast_notification_read(notification_id: int):
     payload = {
         "type": "notification_read",
         "id": notification_id,
+        **compute_unread(),
     }
     await _broadcast(_dashboard_conns, payload)
 
@@ -99,6 +265,7 @@ async def broadcast_notification_deleted(notification_id: int):
     payload = {
         "type": "notification_deleted",
         "id": notification_id,
+        **compute_unread(),
     }
     await _broadcast(_dashboard_conns, payload)
 
@@ -150,10 +317,18 @@ async def broadcast_olympus():
     await _broadcast(_dashboard_conns, olympus_client.payload())
 
 
+async def broadcast_hera():
+    """Broadcast the latest Hera sprint signals to dashboards."""
+    if not _dashboard_conns:
+        return
+    await _broadcast(_dashboard_conns, hera_client.payload())
+
+
 # The poller calls this after every poll, so a 60s cadence reaches every open
 # dashboard without a second timer in the websocket layer.
 olympus_client.set_on_update(broadcast_olympus)
 argus_client.set_on_update(broadcast_payroll_changes)
+hera_client.set_on_update(broadcast_hera)
 
 
 # ── Extension WebSocket ────────────────────────────────────────────
@@ -167,7 +342,11 @@ async def ws_extension(websocket: WebSocket):
         while True:
             data = await websocket.receive_json()
             msg_type = data.get("type")
-            logger.info(f"Extension → {msg_type}: {data.get('appId', '?')} unread={data.get('unread', '?')} title={data.get('title', '?')[:40]}")
+            logger.info(
+                f"Extension → {msg_type}: {data.get('appId', '?')} "
+                f"unread={data.get('unread', '?')} "
+                f"title={str(data.get('title') or '')[:40]}"
+            )
 
             if msg_type == "notification":
                 state.update_tab(data)
@@ -200,6 +379,34 @@ async def ws_extension(websocket: WebSocket):
                     continue
                 state.update_tab(data)
                 await broadcast_tabs()
+            elif msg_type == "chat_state":
+                app_cfg = config.get(data.get("appId", ""))
+                if app_cfg is None or app_cfg.type != "browser":
+                    continue
+                data["appName"] = app_cfg.name
+                state.update_chat_state(data)
+                created = _ingest_chat_snippets(app_cfg, data)
+                for notification in created:
+                    await broadcast_notification(notification)
+                    jev.start(notification, app_cfg)
+                if created:
+                    await broadcast_state()
+                else:
+                    await broadcast_tabs()
+            elif msg_type == "chat_events":
+                app_cfg = config.get(data.get("appId", ""))
+                if app_cfg is None or app_cfg.type != "browser":
+                    continue
+                events = data.get("events")
+                if not isinstance(events, list) or not events:
+                    continue
+                inserted = _ingest_chat_events(app_cfg, events)
+                if inserted:
+                    logger.info(
+                        f"Chat events: app={app_cfg.id} inserted={len(inserted)} "
+                        f"of {len(events)}"
+                    )
+                    await broadcast_state()
             elif msg_type == "remove":
                 state.remove_tab(data.get("appId", ""), data.get("tabId", 0))
                 await broadcast_tabs()
@@ -211,6 +418,8 @@ async def ws_extension(websocket: WebSocket):
                     "appId": data.get("appId", ""),
                     "success": data.get("success", False),
                 }
+                if data.get("reason"):
+                    payload["reason"] = data.get("reason")
                 await _broadcast(_dashboard_conns, payload)
 
                 # The tab is active now, so the browser window title matches the
@@ -248,6 +457,7 @@ async def ws_dashboard(websocket: WebSocket):
     await broadcast_calendar()
     await broadcast_payroll_changes()
     await broadcast_olympus()
+    await broadcast_hera()
 
     try:
         while True:
@@ -306,6 +516,18 @@ async def ws_dashboard(websocket: WebSocket):
                 count = db.clear_read()
                 if count > 0:
                     await broadcast_state()
+
+            elif action == "chat_mark_read":
+                app_id = data.get("appId", "")
+                conversation = data.get("conversation")
+                if (
+                    isinstance(conversation, str)
+                    and conversation.strip()
+                    and app_id
+                ):
+                    count = db.mark_chat_events_read(app_id, conversation)
+                    if count > 0:
+                        await broadcast_state()
 
             elif action == "switch_workspace":
                 if data.get("next"):
@@ -374,7 +596,16 @@ async def ws_dashboard(websocket: WebSocket):
             elif action == "focus":
                 app_id = data.get("appId", "")
                 notif_id = data.get("notifId")  # D-Bus notification ID for deep-linking
-                logger.info(f"Dashboard → focus: app={app_id} notif_id={notif_id}")
+                raw_conversation = data.get("conversation")
+                conversation = (
+                    raw_conversation.strip()[:120]
+                    if isinstance(raw_conversation, str) and raw_conversation.strip()
+                    else ""
+                )
+                logger.info(
+                    f"Dashboard → focus: app={app_id} notif_id={notif_id} "
+                    f"conversation={conversation or '-'}"
+                )
                 app_config = config.get(app_id)
                 if app_config is None:
                     await _send(websocket, {"type": "focus_ack", "appId": app_id, "success": False})
@@ -393,7 +624,21 @@ async def ws_dashboard(websocket: WebSocket):
                     # (opening the specific channel), while the extension tab focus handles
                     # switching to the correct tab and window. They complement each other.
                     tabs = [t for t in state.get_all() if t.app_id == app_id]
-                    if tabs:
+                    if not _extension_conns:
+                        await _send(websocket, {
+                            "type": "focus_ack",
+                            "appId": app_id,
+                            "success": False,
+                            "reason": "no_extension",
+                        })
+                    elif not tabs:
+                        await _send(websocket, {
+                            "type": "focus_ack",
+                            "appId": app_id,
+                            "success": False,
+                            "reason": "no_tab",
+                        })
+                    else:
                         tab = max(tabs, key=lambda t: t.last_time)
                         focus_msg = {
                             "type": "focus",
@@ -402,16 +647,12 @@ async def ws_dashboard(websocket: WebSocket):
                             "windowId": tab.window_id,
                             "title": tab.title,
                         }
+                        if conversation:
+                            focus_msg["conversation"] = conversation
                         await _broadcast(_extension_conns, focus_msg)
-                        # The extension switches the tab and window. The
-                        # workspace jump happens on focus_ack, once the browser
-                        # window title follows the newly active tab.
-
-                    await _send(websocket, {
-                        "type": "focus_ack",
-                        "appId": app_id,
-                        "success": True,
-                    })
+                        # The extension switches the tab and window and replies
+                        # with focus_ack; ws_extension forwards that ack. The
+                        # workspace jump happens there too.
                 else:
                     # Native app: try action invocation first, then focus window
                     # and switch to its workspace so the user lands on the right desktop

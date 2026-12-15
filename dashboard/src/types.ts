@@ -1,11 +1,42 @@
+export interface ChatConversation {
+  name: string;
+  unread: number | null;
+  snippet?: string;
+  sender?: string;
+  ts?: number;
+}
+
 export interface TabState {
   tab_id: number;
   window_id: number;
   app_id: string;
   app_name: string;
   unread: number;
+  title?: string;
   last_message: string | null;
   last_time: number;
+  unread_title?: number | null;
+  conversations?: ChatConversation[];
+  chat_updated_at?: number | null;
+}
+
+export interface ChatEvent {
+  id: number;
+  app_id: string;
+  conversation: string;
+  sender: string;
+  snippet: string;
+  event_ts: number; // message time in milliseconds
+  received_at: number; // epoch seconds
+  kind: 'message' | 'reaction' | string;
+  mine: boolean;
+  read_at: number | null;
+}
+
+export interface UnreadCounts {
+  unreadByApp: Record<string, number>;
+  primaryUnreadByApp?: Record<string, number>;
+  unreadByRoom?: Record<string, number>;
 }
 
 /** Rooms of an app that get their own view instead of its primary channel. */
@@ -23,7 +54,7 @@ export interface AppConfig {
   icon: string;
   sound: string;
   enabled: boolean;
-  unread: number; // populated from SQLite, not from TabState
+  unread: number; // server unreadByApp when present, else local unread-row count
   roomGroups?: RoomGroupConfig[];
 }
 
@@ -52,30 +83,31 @@ export interface Notification {
   room_scope?: string | null;
 }
 
-export interface ServerStateMessage {
+export interface ServerStateMessage extends UnreadCounts {
   type: 'state';
   tabs: TabState[];
   notifications: Notification[];
   apps: AppConfig[];
+  chat_events?: ChatEvent[];
 }
 
-export interface ServerTabsMessage {
+export interface ServerTabsMessage extends UnreadCounts {
   type: 'tabs';
   tabs: TabState[];
   apps: AppConfig[];
 }
 
-export interface ServerNotificationMessage {
+export interface ServerNotificationMessage extends Partial<UnreadCounts> {
   type: 'notification';
   notification: Notification;
 }
 
-export interface ServerNotificationReadMessage {
+export interface ServerNotificationReadMessage extends Partial<UnreadCounts> {
   type: 'notification_read';
   id: number;
 }
 
-export interface ServerNotificationDeletedMessage {
+export interface ServerNotificationDeletedMessage extends Partial<UnreadCounts> {
   type: 'notification_deleted';
   id: number;
 }
@@ -84,6 +116,7 @@ export interface ServerFocusAckMessage {
   type: 'focus_ack';
   appId: string;
   success: boolean;
+  reason?: string;
 }
 
 export type ServerMessage =
@@ -97,12 +130,14 @@ export type ServerMessage =
   | ServerSpotifyMessage
   | ServerCalendarMessage
   | ServerPayrollChangesMessage
-  | ServerOlympusMessage;
+  | ServerOlympusMessage
+  | ServerHeraMessage;
 
 export interface ClientFocusAction {
   action: 'focus';
   appId: string;
   notifId?: number;
+  conversation?: string;
 }
 
 export interface ClientMarkReadAction {
@@ -126,13 +161,19 @@ export interface ClientMarkAllReadAction {
   scope?: string;
 }
 
+export interface ClientChatMarkReadAction {
+  action: 'chat_mark_read';
+  appId: string;
+  conversation: string;
+}
+
 export interface ServerWorkspaceAckMessage {
   type: 'workspace_ack';
   workspace: number;
   success: boolean;
 }
 
-export type ClientMessage = ClientFocusAction | ClientMarkReadAction | ClientNotificationDeleteAction | ClientClearReadAction | ClientMarkAllReadAction | ClientSwitchWorkspaceAction | ClientSpotifyAction | ClientPayrollOpenAction | ClientOlympusAckAction;
+export type ClientMessage = ClientFocusAction | ClientMarkReadAction | ClientNotificationDeleteAction | ClientClearReadAction | ClientMarkAllReadAction | ClientChatMarkReadAction | ClientSwitchWorkspaceAction | ClientSpotifyAction | ClientPayrollOpenAction | ClientOlympusAckAction;
 
 // ── Monitor types ─────────────────────────────────────────────────
 
@@ -219,6 +260,8 @@ export interface CalendarEvent {
   summary: string;
   start: number;
   end: number;
+  location?: string;
+  description?: string;
 }
 
 export interface ServerCalendarMessage {
@@ -248,6 +291,12 @@ export interface PayrollChange {
   reason: 'path' | 'summary' | 'jev' | '';
   jev_payroll: number | null;
   created_at: number;
+  // Review metadata mirrored from Argus; missing fields fall back to the
+  // awaiting-review rendering.
+  review_status?: string;
+  findings_count?: number | null;
+  reviewed_at?: string | null;
+  seen?: boolean;
 }
 
 export interface ServerPayrollChangesMessage {
@@ -273,6 +322,19 @@ export interface OlympusTopIssue {
   environments: string[];
 }
 
+/** One unacknowledged payroll issue, for the per-row list on Home. */
+export interface OlympusUnackedItem {
+  issue_key: string;
+  exception_type: string;
+  exception_value: string;
+  endpoint: string;
+  culprit: string;
+  environments: string[];
+  occurrences: number;
+  last_seen: number | null;
+  payroll: boolean;
+}
+
 /** Compact status polled from Olympus; `available` is false when it is down. */
 export interface OlympusStatus {
   available: boolean;
@@ -285,6 +347,9 @@ export interface OlympusStatus {
   /** Issues whose issue_key is not in the server's ack table. */
   unacked_issues: number;
   unacked_occurrences: number;
+  unacked_by_env?: { prod: number; uat: number; rel: number };
+  unacked_items?: OlympusUnackedItem[];
+  payroll?: boolean;
   top_issue: OlympusTopIssue | null;
   last_seen: number | null;
   checked_at: number;
@@ -292,3 +357,24 @@ export interface OlympusStatus {
 }
 
 export type ServerOlympusMessage = OlympusStatus & { type: 'olympus_status' };
+
+// ── Hera sprint signals ───────────────────────────────────────────
+
+export interface HeraIdleTicket {
+  key: string;
+  state: string;
+  idleDays: number;
+}
+
+export interface HeraStatus {
+  available: boolean;
+  sprintName: string;
+  sprintDay: number;
+  sprintTotal: number;
+  stuckCount: number;
+  handoffGaps: number;
+  idleTickets: HeraIdleTicket[];
+  error: string;
+}
+
+export type ServerHeraMessage = HeraStatus & { type: 'hera_status' };

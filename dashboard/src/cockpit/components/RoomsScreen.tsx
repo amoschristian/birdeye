@@ -45,7 +45,7 @@ export function RoomsScreen({
     ),
   }));
 
-  const total = columns.reduce((sum, column) => sum + column.rows.length, 0);
+  const total = columns.reduce((sum, column) => sum + column.room.count, 0);
   const pages = Math.max(1, ...columns.map((column) => Math.ceil(column.rows.length / PER_COLUMN)));
   const current = Math.max(0, Math.min(page, pages - 1));
 
@@ -80,7 +80,7 @@ export function RoomsScreen({
               <section class="split__col" key={room.id} aria-label={room.label}>
                 <header class="split__head">
                   <span class="split__label">{room.label}</span>
-                  <span class="split__count">{rows.length}</span>
+                  <span class="split__count">{room.count}</span>
 
                   <span class="spacer" />
 

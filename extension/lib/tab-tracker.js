@@ -141,5 +141,9 @@ class TabTracker {
       for (const cb of this._leaveCallbacks) cb(removedTabId, entry.provider.id);
     }
     this._tabMap.delete(removedTabId);
+    chrome.tabs.get(addedTabId, (tab) => {
+      if (chrome.runtime.lastError || !tab) return;
+      this._addTab(tab);
+    });
   }
 }

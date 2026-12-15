@@ -1,4 +1,4 @@
-# Birdeye
+# Iris
 
 Attention center for a 7-inch secondary touchscreen — Chrome extension (MV3) + FastAPI server + Preact dashboard.
 
@@ -10,11 +10,13 @@ Attention center for a 7-inch secondary touchscreen — Chrome extension (MV3) +
 Chrome Extension MV3 ──WebSocket──► FastAPI ◄──WebSocket── Preact Dashboard
      │                              port 9732                    (Vite + Tailwind v4)
      │                              in-memory tab state
-     │                              SQLite notifications (7-day)
+     │                              SQLite notifications (7-day read retention; unread kept)
+     │                              SQLite chat_events (persisted chat event queue)
      │                              psutil monitor (2s poll)
      │                              Spotify MPRIS listener
      │                              Calendar D-Bus listener
      │                              Argus payroll board poller (127.0.0.1:9735)
+     │                              Hera sprint-signals poller (127.0.0.1:6006)
      │                              serves dashboard/dist/
 ```
 
@@ -22,7 +24,7 @@ Server binds `0.0.0.0:9732`. Dashboard at `http://<ip>:9732` on LAN (1024×600 t
 
 ## Design system
 
-**Mission Control** — navy/amber/cyan telemetry console aesthetic. Deep navy (`#0B1120`) backgrounds, amber (`#FFB800`) data values, cyan (`#00D4FF`) active states. Solid-lit status indicators (no glow, no bloom, no drop shadows). Large type scaled for arm's-length reading on a 7-inch panel (14px floor, 18-20px data, 32px clock). System mono for data, system sans for structure. See `DESIGN.md` for full token reference.
+**Iris Cockpit** — navy/amber/cyan telemetry console aesthetic. Live stylesheet is `dashboard/src/cockpit/cockpit.css`; `:root` tokens: hull `#050910`, panel `#0b1420`, ink `#e9f2f8`, amber `#ffa23a` (counts, clock, values, primary/active fills with `#06101a` text), cyan `#58d2f0` (focus and live identifiers), alert `#ff4b3b`, ok `#5be0a5`. Solid-lit status indicators (no glow, no bloom, no drop shadows). Bundled Space Grotesk (structure) and JetBrains Mono (data) via `dashboard/src/fonts.css`. See `DESIGN.md` for full token reference.
 
 ## Quick start
 
@@ -75,17 +77,18 @@ There are **no tests, no linter, no CI**. Verification is manual.
 - **Tailwind v4** — uses `@tailwindcss/vite` plugin. No `tailwind.config.js` needed.
 - **Chrome MV3 service worker** — `importScripts()` paths are relative to `background.js`, not the extension root. `chrome.alarms` is used for keepalive (survives worker termination); `setInterval` is dead after worker kill.
 - **D-Bus threading** — `dbus-python` signal handlers run in a GLib thread, bridge to asyncio via `queue.Queue` → `asyncio.Queue`.
-- **State** — Tab states are in-memory only (server restart loses them). Notifications (7-day retention) and the mirrored payroll pull requests (Argus's open list) are persisted in SQLite.
+- **State** — Tab states (including extension `chat_state` snapshots) are in-memory only (server restart loses them; extension replays snapshots on reconnect). Notifications (read rows pruned after 7 days, unread retained), the persisted chat-event queue (`chat_events`), and the mirrored payroll pull requests (Argus's open list) are persisted in SQLite.
 
 ## File structure
 
 ```
 extension/
-├── manifest.json          # MV3, permissions: tabs,storage,scripting,alarms
-├── background.js          # thin message router — wires lib modules together (+ focus_ack)
-├── content.js             # ISOLATED-world bridge — forwards MAIN-world postMessage to extension
-├── content-notif.js       # MAIN-world Notification API interceptor (all hosts, document_start)
-├── content-gchat.js       # Google Chat MutationObserver (chat.google.com only, document_end)
+├── manifest.json          # MV3, permissions: tabs,storage,scripting,alarms; content_scripts discord + chat.google
+├── background.js          # message router — tab updates, chat_state forward/cache refresh, focus/focus_or_open
+├── content/
+│   ├── chat-common.js     # snapshot reporter + IrisChatEventTracker (baseline, MutationObserver, 500ms batch)
+│   ├── discord.js         # title/sidebar unread counts, navigation, message parsing + chat_events adapter
+│   └── gchat.js           # title/sidebar unread counts, navigation, message parsing + chat_events adapter
 └── lib/
     ├── websocket.js       # WebSocketClient — connect/reconnect/send/receive
     ├── tab-tracker.js     # TabTracker — event-driven tab registry (no polling)
@@ -98,7 +101,7 @@ server/
 ├── wm.py                  # focus_browser() + focus_window_by_class()
 ├── config.json            # app registry with type/icon/windowClass fields
 ├── config_loader.py       # AppConfig dataclass + Config loader
-├── db.py                  # SQLite persistence (notifications, decisions, payroll_changes, payroll_checks, olympus_acknowledged)
+├── db.py                  # SQLite persistence (notifications, decisions, chat_events, payroll_changes, payroll_checks, olympus_acknowledged)
 ├── dbus_listener.py       # D-Bus notification listener thread (filters browsers)
 ├── monitor.py             # SystemMonitor — psutil CPU/RAM/Disk/Network polling (2s)
 ├── spotify.py             # SpotifyListener — MPRIS D-Bus track info + controls
@@ -106,6 +109,7 @@ server/
 ├── notif_banner.py        # GNOME gsettings banner suppress/restore
 ├── argus_client.py        # polls Argus /api/prs, mirrors into payroll_changes
 ├── olympus_client.py      # polls Olympus /api/issues for active payroll errors
+├── hera_client.py         # polls Hera sprint current/stale/handoff-gaps
 └── requirements.txt       # fastapi, uvicorn, websockets, dbus-python, psutil
 
 dashboard/
@@ -135,7 +139,7 @@ dashboard/
 ├── vite.config.ts         # proxies /ws and /api to localhost:9732
 └── package.json           # preact, vite, tailwindcss v4, sortablejs, lucide-preact
 
-DESIGN.md                  # Mission Control design system — palette, typography, components, rules
+DESIGN.md                  # Iris Cockpit design system — palette, typography, components, rules
 PRODUCT.md                 # product context — users, purpose, constraints, principles
 docs/                      # historical implementation plans (all fully implemented)
 ```
@@ -144,8 +148,8 @@ docs/                      # historical implementation plans (all fully implemen
 
 | App | Type | Group | Badge sourcing | Focus method |
 |-----|------|-------|---------------|--------------|
-| Discord Work | browser | work | Title parse `(@N)` | Extension tab focus |
-| Google Chat | browser | work | Content script MutationObserver | Extension tab focus |
+| Discord Work | browser | work | Extension `chat_state`: title `(N)` + sidebar aria-label unread conversations | Extension tab focus |
+| Google Chat | browser | work | Extension `chat_state`: title `(N)`/`Notification - Chat` + sidebar aria-label unread conversations; room groups review/ci | Extension tab focus |
 | Calendar | native | work | D-Bus notifications | — (strip only) |
 
 Only work conversations are tracked now. WhatsApp and Discord Personal were
@@ -171,39 +175,43 @@ The cockpit is a 1024×600 grid: status bar (64px), screens (1fr), dock (104px).
 └──────────────────────────────────────────────────────┘
 ```
 
-Home is split 50/50: the two work conversation cards on the left, open payroll
-changes on the right with the compact Olympus error widget below. The payroll
-list scrolls; the widget is a fixed strip. Screens: Home, Traffic, Rooms,
-Flight plan, Payroll (+ ticket detail).
+Home is the single-surface chat-first board: status bar carries WORK + clock,
+the today schedule marquee, chat-unseen badge and sound mute; the top half is
+three equal status columns (Olympus, Argus, Hera) and the bottom half is
+full-width chat channels. The dock keeps Home, Rooms, Flight plan, Argus, Media
+and Mute; Traffic/Todos screen code remains in the bundle but has no dock entry.
 
 ## Provider system
 
-Each platform is a provider object registered into `ProviderRegistry`. There are two badge sourcing modes:
+Each platform is a provider object registered into `ProviderRegistry` (`id`, `name`, `urlPattern`). `TabTracker` tracks matching tabs and sends the original `update` / `remove` messages (tab title + focus target). Browser unread and conversation detail come from content scripts:
 
-| `badgeSource` | How badge count arrives | Example |
-|---|---|---|
-| `'title'` | TabTracker fires on title change → background calls `parseBadgeFromTitle()` | Discord |
-| `'content-script'` | Content script sends `{type:'badge-update', appId, unread}` via `chrome.runtime.sendMessage()` | Google Chat |
+- `content/chat-common.js` provides two reporters:
+  - `IrisChatReporter` (snapshots): debounces DOM mutations, throttles sends to at least 2s apart, skips unchanged snapshots, normalizes/truncates text (~200 char snippets), and answers background `iris_request_chat_state` with a forced refresh. Snapshots carry title/sidebar unread counts (the authoritative badge source) and best-effort open-channel snippet. Dashboard previews no longer read snapshot snippets (they remain only as a last-resort fallback and for server state).
+  - `IrisChatEventTracker` (event queue): on start and on every SPA route/conversation switch it re-baselines to the newest existing message timestamp in the open conversation (marking current nodes processed) so history is never queued. A MutationObserver on the message list extracts added messages with the same parsing as `latestSnippet`, drops events at/below baseline, dedupes locally, and batches within ~500ms into `{type:'chat_events', appId, events:[{conversation, sender, snippet, ts(ms), kind, mine?}]}`. Live DOM is read only to detect new messages (and snapshot unread/navigation); previews come from the persisted queue.
+- `content/discord.js` parses leading `(N)` from the tab title, unread/mention channels from sidebar `aria-label`s (stable `data-list-item-id`/`href`/role selectors with fallbacks), and messages in `[data-list-id="chat-messages"]`/`[role="log"]`.
+- `content/gchat.js` parses leading `(N)` (or `Notification - Chat` when no conversation counts), unread conversations from sidebar aria labels, and messages in `[role="main"]`.
+- Both send `{type:'chat_state', ...}` snapshots and `{type:'chat_events', ...}` batches to `background.js`. Background enriches `tabId`/`windowId`/`title` from `sender.tab`, caches the latest snapshot per tab, forwards both to the server, and replays cached snapshots every ~30s while the WS is open so server snapshots stay fresh even though content scripts only send snapshots on change. Event batches are forwarded once (not replayed); server dedupe makes retries safe.
+- MutationObservers watch head/title, sidebar list, message log/header — not `document.body`. A 15s safety scan exists but only sends on change. Event tracker also runs a 1s attach/route-change check.
+- Own-message tagging is best-effort (`mine:true` only when a cheap DOM marker exists; Discord/GChat builds frequently expose none, so own messages are usually queued like any other event and preview prefers non-mine events when both exist).
 
-To add a new app:
-1. Define a provider object in `providers.js` with `id`, `name`, `urlPattern`, `badgeSource`, and `parseBadgeFromTitle()`
-2. Register it in `background.js` via `registry.register(yourProvider)`
-3. Add host permissions and content_script entry to `manifest.json`
-4. If `badgeSource` is `'content-script'`, write a content script that detects badges and sends `{type:'badge-update', appId:'...', unread:N}` via `chrome.runtime.sendMessage()`
-5. Add the app to `server/config.json` with `type`, `icon`, `windowClass`, `matchKeywords`, `group`
+To add a browser app: add a provider to `providers.js` and register it in `background.js`, add a content script and `content_scripts` entry in `manifest.json`, and add the app to `server/config.json` (`type: "browser"`, icon, matchKeywords, group, roomGroups, sound). Browser apps are keyed by extension `chat_state`; D-Bus remains the fallback when no fresh snapshot exists.
 
 ## WebSocket protocol
 
-### Extension↔Server (unchanged from original)
+### Extension↔Server
 Extension→Server messages: `{type, appId, appName, tabId, windowId, unread?, title?, body?}`
-- `type: 'update'` — badge or title change
-- `type: 'notification'` — intercepted `new Notification()` call
+- `type: 'update'` — tab registered or title changed (no unread parsing here)
+- `type: 'chat_state'` — `{appId, appName, tabId, windowId, title, unreadTitle (int|null), conversations:[{name, unread (int|null), snippet?, sender?, ts?}]}` from content scripts. Server stores the snapshot on `TabState` (`unread_title`, `conversations`, `chat_updated_at`, derived `unread`), broadcasts tabs/state, and synthesizes notification rows only for conversations with unread > 0 and a non-empty snippet whose `appId|conversation|sha1(sender+snippet)` key is new. Title-count-only updates correct unread counts without creating rows. Old extensions sending only `chat_state` keep this counts/fallback path working unchanged.
+- `type: 'chat_events'` — `{appId, appName, tabId, windowId, events:[{conversation, sender, snippet, ts(ms), kind?, mine?}]}` from `IrisChatEventTracker`. Server inserts each event into `chat_events` with `INSERT OR IGNORE` and dedupe key `app|conversation-normalized|sender|event_ts|sha1(snippet)`; on any new row it broadcasts `state` (which now carries the recent 100 `chat_events`). Baseline filtering lives in the extension: events at or below the open conversation's baseline are never sent.
+- `type: 'notification'` — legacy extension notification message (still stored if received)
 - `type: 'remove'` — tab closed/navigated away
 - `type: 'ping'` — keepalive (every ~6s via chrome.alarms)
 
+`chat_state` unread semantics: title count is authoritative when fresh (<60s). If the title count is absent, the server sums conversation unread counts. `unreadByApp` is that total; `primaryUnreadByApp` subtracts conversations matching configured `roomGroups`; `unreadByRoom` carries per-room counts keyed `appId:key`. Dashboard cards use primary counts so noise rooms count toward Rooms, not the channel badge; fallback to notification-row counts when no server counts are present.
+
 Server→Extension: `{type:'focus', tabId, windowId, appId}` — triggered by dashboard focus click.
 Server→Extension: `{type:'focus_or_open', appId:'olympus', url}` — activate an existing Olympus tab or create a window.
-Extension→Server (ack): `{type:'focus_ack', tabId, success, title?}`
+Extension→Server (ack): `{type:'focus_ack', tabId, success, title?, reason?}`
 
 ### Dashboard↔Server
 Dashboard→Server:
@@ -211,6 +219,7 @@ Dashboard→Server:
 - `{action:'mark_read', id}` — mark notification as read
 - `{action:'mark_all_read', appId?}` — mark all unread as read (optionally per app)
 - `{action:'clear_read'}` — delete all read notifications
+- `{action:'chat_mark_read', appId, conversation}` — set `read_at=now` on queued chat_events for that app+conversation (sent after `focus_ack success:true` when the dashboard navigates)
 - `{action:'spotify', command:'play_pause'|'next'|'previous'}` — control Spotify
 - `{action:'switch_workspace', workspace}` — switch to numbered workspace
 - `{action:'payroll_open', url}` — open a pull request in the desktop browser (bitbucket.org URLs only)
@@ -218,33 +227,59 @@ Dashboard→Server:
 - `{action:'olympus_ack'}` — acknowledge the payroll issues the server last polled as unacknowledged (no client keys)
 
 Server→Dashboard:
-- `{type:'state', tabs, notifications, apps}` — full snapshot on connect
-- `{type:'notification', notification}` — new notification
-- `{type:'notification_read', id}` — echo after mark_read
-- `{type:'focus_ack', appId, success}` — focus result
+- `{type:'state', tabs, notifications, apps, chat_events, unreadByApp, primaryUnreadByApp, unreadByRoom}` — full snapshot on connect and on chat-event/queue changes; `chat_events` is newest-first (up to 100)
+- `{type:'tabs', tabs, apps, unreadByApp, primaryUnreadByApp, unreadByRoom}` — tab/chat snapshot update
+- `{type:'notification', notification, unreadByApp, ...}` — new notification
+- `{type:'notification_read', id, unreadByApp, ...}` — echo after mark_read
+- `{type:'focus_ack', appId, success, reason?}` — focus result; browser focus only acks after extension reply. No tracked tab / no extension returns `success:false` with `reason` (`no_tab` / `no_extension`). Dashboard marks a conversation read only after `focus_ack success:true`; failure or a 4s timeout leaves it unread.
 - `{type:'monitor', cpu, ram, disk, net, ts}` — system resources (every 2s)
 - `{type:'spotify', available, playing, title, artist, album, artUrl, duration, position}` — Spotify state
 - `{type:'calendar', events}` — upcoming calendar events
 - `{type:'payroll_changes', changes}` — tracked payroll pull requests
-- `{type:'olympus_status', available, url, range, issues, occurrences, events, by_severity, unacked_issues, unacked_occurrences, top_issue, last_seen, checked_at, error}` — Olympus payroll-error status
+- `{type:'olympus_status', available, url, range, payroll, issues, occurrences, events, by_severity, unacked_issues, unacked_occurrences, unacked_by_env, unacked_items, top_issue, last_seen, checked_at, error}` — Olympus payroll-error status (unacked_by_env/unacked_items added for Home's PROD rows)
+- `{type:'hera_status', available, sprintName, sprintDay, sprintTotal, stuckCount, handoffGaps, idleTickets, error}` — Hera sprint signals (broadcast on poll and dashboard connect)
 - `{type:'workspace_ack', workspace, success}` — workspace switch result
 
-## D-Bus notification flow
+## Chat event queue
 
-1. `dbus_listener.py` subscribes to `org.freedesktop.Notifications.Notify` signal
-   and forwards every call (browser-sourced ones are logged, not dropped: a
-   browser notification is how Google Chat and Discord web report unread).
+- `chat_events` (SQLite, additive `CREATE TABLE IF NOT EXISTS` + column checks in `db.py`) is the source of truth for the Chats panel preview: `id, app_id, conversation, sender, snippet, event_ts (ms message time), received_at (epoch s), kind ('message'|'reaction'), mine (0/1), read_at, dedupe_key UNIQUE`.
+- **Extension path:** `IrisChatEventTracker` establishes a baseline per open conversation on start and on every SPA route/conversation switch (newest existing message ts, or now for an empty channel); only added messages with `ts > baseline` are queued, so switching channels/refreshing never floods history. Same parsing as `latestSnippet`, ~500ms batching, `kind='message'` (reaction events are accepted if a source tags them), `mine:true` only when cheaply detectable.
+- **Extension dedupe key:** `app|conversation-normalized|sender|event_ts|sha1(snippet)` (conversation normalized by whitespace-collapse + lowercase). Resent batches are ignored by `INSERT OR IGNORE`.
+- **D-Bus browser role:** browser D-Bus notifications still derive `{conversation, sender, snippet, kind}` from summary/body (`kind='reaction'` when wording indicates a reaction), insert a `chat_events` row with key `app|conversation-normalized|sender|sha1(snippet)|hour-bucket(event_ts)`, and are skipped entirely when an event with the same app/sender/snippet hash exists within ±10 minutes (usually the extension got it first). When a fresh (<60s) extension snapshot exists they do **not** create a notification row (as before); when the snapshot is stale/absent they create BOTH the notification row (legacy fallback/counts) and the chat_event. Native apps are unchanged.
+- **Dashboard Chats preview:** reads newest `chat_event` per app (prefers latest `kind='message'` and non-mine events), renders `sender · conversation — snippet`, relative time from `event_ts`. Fallback with zero events for an app: snapshot snippet → notification-row preview. Unread counts stay snapshot-derived. Navigation target prefers the newest unread event's conversation, then existing snapshot/notification chain; successful `focus_ack` sends `chat_mark_read`.
+- `GET /api/chat-events?limit=` returns plain rows newest-first. Home has no "Seen recently" card; `read_at` is queue semantics only (not shown).
+- Snapshot preview is no longer the primary dashboard source; live page reads are limited to new-message detection, unread counts (title/sidebar), and click navigation.
+
+## D-Bus notification flow (native apps + browser fallback)
+
+1. `dbus_listener.py` watches `dbus-monitor` for `org.freedesktop.Notifications.Notify`
+   calls paired with method returns (for notification IDs). If `dbus-monitor`
+   exits unexpectedly it logs the exit code/stderr and restarts with 2s→30s
+   backoff (reset after a >30s run); shutdown stops it cleanly.
 2. `main.resolve_notification_app` maps a notification to a configured app on
    evidence only, in this order: the app's own name, its window class, the origin
    domain Chromium puts on the first body line, a configured `matchKeywords`
    entry, then the sender appearing in a tracked tab's title.
-3. **No guessing.** There is deliberately no "attribute it to the most recently
+3. **Browser suppression (rows only):** when the resolved app is
+   `type: "browser"` and a fresh (<60s) extension `chat_state` snapshot exists
+   for that app, the D-Bus notification is still recorded as a deduped
+   `chat_events` row (skipped if the extension already captured it) but does
+   not create a duplicate notification row. Native apps are unchanged. Without
+   a fresh snapshot, browser D-Bus notifications create both the legacy
+   notification row (and preserve room-scoped quiet behavior) and the
+   `chat_events` row.
+4. **No guessing.** There is deliberately no "attribute it to the most recently
    active browser app" fallback: that is what filed WhatsApp Web and
    personal-Discord notifications under whichever work app was busiest. An
    unmatched notification is dropped with a log line, which is the correct
    outcome for a source the panel does not track.
-4. Persists to SQLite and broadcasts to all dashboards
-5. On startup, `notif_banner.py` runs `gsettings set show-banners false` to suppress native popups; restores on shutdown
+5. Persists to SQLite (unread rows are never pruned by the 7-day cleanup; only
+   read rows older than 7 days are deleted) and broadcasts to all dashboards.
+   `GET /api/notifications` returns the same `jev.notification_payload` shape
+   as the WebSocket; `GET /api/unread` exposes `unreadByApp` /
+   `primaryUnreadByApp` / `unreadByRoom`; `GET /api/chat-events` returns the
+   queue.
+6. On startup, `notif_banner.py` runs `gsettings set show-banners false` to suppress native popups; restores on shutdown
 
 ## System monitor
 
@@ -279,14 +314,14 @@ Dashboard shows a persistent 56px bottom strip with album art, track info, progr
 The dashboard's payroll board exists so no payroll change ships unnoticed, from
 anyone. Argus (`~/dev/argus`, `127.0.0.1:9735`) owns the Bitbucket polling, the
 payroll classification (per-repo `pathPatterns`, `keywords`, then Jev),
-draft/merged/declined handling and PR self-review. Birdeye only renders what it
+draft/merged/declined handling and PR self-review. Iris only renders what it
 found.
 
 - `server/argus_client.py` polls `GET {url}/api/prs` every 60s (config `argus`
   in `server/config.json`: `enabled`, `url`, `intervalSeconds`). One GET with a
   5s timeout, and the poll never raises out of its loop. Argus's default
   `/api/prs` response stays payroll-non-draft only; the board's all-PRs view is
-  `?scope=all`, which Birdeye does not use.
+  `?scope=all`, which Iris does not use.
 - The list is mirrored into `payroll_changes` via `db.upsert_payroll_change`:
   every row Argus lists is upserted with its current metadata. Rows Argus no
   longer lists are deleted, so a merged, declined or reclassified pull request
@@ -335,7 +370,7 @@ found.
 
 ## Olympus payroll-error widget
 
-Birdeye no longer ingests error mail. Olympus (`127.0.0.1:9733`, a separate app
+Iris no longer ingests error mail. Olympus (`127.0.0.1:9733`, a separate app
 in `~/dev/hre-olympus`) owns IMAP ingest, Django/Sentry parsing, issue grouping,
 resolutions and its own Errors screen.
 
@@ -392,6 +427,18 @@ resolutions and its own Errors screen.
   `manifest.json` or `background.js`; the `9733` host permissions and the
   `focus_or_open` handler only exist after that reload.
 
+## Hera sprint signals
+
+`server/hera_client.py` polls Hera (`127.0.0.1:6006`; config `hera` in
+`server/config.json`: `enabled`, `url`, `intervalSeconds` default 300) with
+three GETs: `/api/sprint/current`, `/api/sprint/<id>/stale` and
+`/api/sprint/<id>/handoff-gaps`. `sprintDay`/`sprintTotal` count inclusive
+weekdays from `start_date` to today/`end_date` (matching Hera's Day X/Y).
+Stuck and handoff gap counts plus up to three idle stale tickets are broadcast
+as `hera_status` via `ws.py` on every poll and on dashboard connect. Any HTTP
+or JSON failure becomes `available:false` with the error text; the Home column
+goes muted.
+
 ## Attention ranking (Jev)
 
 Incoming notifications are ranked by a decision model, not a keyword rule.
@@ -411,9 +458,9 @@ Incoming notifications are ranked by a decision model, not a keyword rule.
 ## Notes
 
 - **CorgiBar**: a pixel corgi (`public/corgi/`, community Codex pet from codex-pet.org/pets/corgi/) patrols an absolute overlay strip just above the bottom bar — no layout space reserved, `pointer-events-none`, respects `prefers-reduced-motion`. Behaviors: walk (40px/s, bounces at edges), plus random breaks — idle, wait, review, wave (first break after boot), and jump. Its sprite sheet's run rows are swapped vs the Codex convention ("runRight" faces left) — CorgiBar compensates.
-- **MV3 world split**: `content-notif.js` runs in `MAIN` world at `document_start` — this is the only world that can intercept page-level `new Notification()` calls. It uses `window.postMessage` to bridge back to `content.js` which runs in `ISOLATED` world (the only world with `chrome.runtime.sendMessage` access). `content-gchat.js` runs at `document_end` (needs DOM body).
-- Google Chat badge detection uses `document.body.innerText` with regex `/(\d+)\s*Notification/`. Fragile — if GChat DOM changes, update `content-gchat.js`.
-- Focus for browser apps uses extension tab routing; for native apps uses `wmctrl -x -a <WM_CLASS>`. Requires `wmctrl` installed.
+- **Extension content scripts** run in the ISOLATED world at `document_idle` on `https://discord.com/*` and `https://chat.google.com/*`. They parse title/sidebar aria labels/open-message DOM, not page `Notification` calls. Discord/GChat DOM is obfuscated and selectors are best-effort with fallbacks; live DOM changes may need selector updates in `content/discord.js` / `content/gchat.js`. Reload the unpacked extension in `chrome://extensions` after manifest/content-script changes.
+- **Notification chime fallback**: `useSound` falls back to `/sounds/default.mp3` when a configured named sound errors/404s (e.g. `kalert.mp3` is not shipped). Both `notification_read`/`notification_deleted`/`notification` server broadcasts include current unread counts; the dashboard skips optimistic mark-read mutations while disconnected, renders `OFFLINE` in the status bar when disconnected, and prefers server `unreadByApp` over local unread-row counts.
+- Focus for browser apps uses extension tab routing (truthful `focus_ack`; no tab/no extension -> failure); for native apps uses `wmctrl -x -a <WM_CLASS>`. Requires `wmctrl` installed.
 - Default branch is `main`.
 - Server gracefully degrades: no D-Bus session → extension-only mode; no `gsettings` → banner suppression skipped; no Spotify → shows "AUDIO OFFLINE".
 - Touch-only design: all interactive elements ≥ 44px, hover states replaced with `active:` press feedback, no keyboard shortcuts (this is a touchscreen panel, not a desktop app).

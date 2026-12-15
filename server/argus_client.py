@@ -136,6 +136,15 @@ class ArgusClient:
             seen_keys.add((repo, pr_id))
             matched_paths = pr.get("matched_paths")
             matched_terms = pr.get("matched_terms")
+            review_status = pr.get("review_status")
+            if not isinstance(review_status, str):
+                review_status = ""
+            raw_findings = pr.get("findings_count")
+            findings_count = (
+                _int(raw_findings)
+                if isinstance(raw_findings, (int, float)) and not isinstance(raw_findings, bool)
+                else None
+            )
             if db.upsert_payroll_change(
                 repo=repo,
                 pr_id=pr_id,
@@ -152,6 +161,8 @@ class ArgusClient:
                 matched_terms=matched_terms if isinstance(matched_terms, list) else [],
                 reason=pr.get("reason") or "",
                 jev_payroll=pr.get("jev_payroll"),
+                review_status=review_status,
+                findings_count=findings_count,
             ):
                 moved += 1
 
@@ -187,6 +198,8 @@ def payload(change) -> dict:
         "matched_terms": change.matched_terms,
         "reason": change.reason,
         "jev_payroll": change.jev_payroll,
+        "review_status": change.review_status,
+        "findings_count": change.findings_count,
         "created_at": change.created_at,
     }
 

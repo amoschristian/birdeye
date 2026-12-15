@@ -22,7 +22,8 @@ export interface RoomGroupCount {
  * an empty room still needs a door so it can be checked and cleared. */
 export function roomGroupCounts(
   notifications: Notification[],
-  apps: AppConfig[]
+  apps: AppConfig[],
+  serverCounts?: Record<string, number> | null
 ): RoomGroupCount[] {
   const counts = new Map<string, number>();
   for (const notification of notifications) {
@@ -34,13 +35,15 @@ export function roomGroupCounts(
   const rows: RoomGroupCount[] = [];
   for (const app of apps) {
     for (const group of roomGroupsOf(app)) {
+      const id = `${app.id}:${group.key}`;
+      const serverCount = serverCounts?.[id];
       rows.push({
-        id: `${app.id}:${group.key}`,
+        id,
         appId: app.id,
         appName: app.name,
         key: group.key,
         label: group.label,
-        count: counts.get(`${app.id}:${group.key}`) ?? 0,
+        count: typeof serverCount === 'number' ? serverCount : (counts.get(id) ?? 0),
       });
     }
   }

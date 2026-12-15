@@ -136,17 +136,50 @@ class OlympusClient:
                 str(i["issue_key"]) for i in unacked if i.get("issue_key")
             ]
         top = unacked[0] if unacked else (issues[0] if issues else None)
+        unacked_by_env = {"prod": 0, "uat": 0, "rel": 0}
+        for issue in unacked:
+            environments = issue.get("environments") or []
+            if not isinstance(environments, list):
+                continue
+            for env in ("prod", "uat", "rel"):
+                if env in environments:
+                    unacked_by_env[env] += 1
+
+        def _newest_first(issue: dict) -> float:
+            try:
+                return float(issue.get("last_seen") or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        unacked_items = [
+            {
+                "issue_key": str(issue.get("issue_key") or ""),
+                "exception_type": issue.get("exception_type", ""),
+                "exception_value": issue.get("exception_value", ""),
+                "endpoint": issue.get("endpoint", ""),
+                "culprit": issue.get("culprit", ""),
+                "environments": issue.get("environments") or [],
+                "occurrences": int(issue.get("total") or 0),
+                "last_seen": issue.get("last_seen"),
+                "payroll": True,
+            }
+            for issue in sorted(unacked, key=_newest_first, reverse=True)[:20]
+        ]
+
         return {
             "type": "olympus_status",
             "available": available,
             "url": url,
             "range": range_,
+            "payroll": True,
             "issues": int(summary.get("issues") or 0),
             "occurrences": int(summary.get("occurrences") or 0),
             "events": int(summary.get("events") or 0),
             "by_severity": summary.get("by_severity") or {},
             "unacked_issues": len(unacked),
             "unacked_occurrences": sum(int(i.get("total") or 0) for i in unacked),
+            "unacked_by_env": unacked_by_env,
+            "unacked_items": unacked_items,
             "top_issue": (
                 {
                     "endpoint": top.get("endpoint", ""),

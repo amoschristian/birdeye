@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import sqlite3
@@ -37,6 +38,37 @@ class Notification:
 
 
 
+def normalize_conversation(value) -> str:
+    text = str(value or "").strip().lstrip("#").strip()
+    return " ".join(text.split()).lower()
+
+
+def snippet_hash(snippet) -> str:
+    return hashlib.sha1(str(snippet or "").encode("utf-8")).hexdigest()
+
+
+def extension_chat_event_key(
+    app_id: str, conversation: str, sender: str, event_ts_ms: float, snippet: str
+) -> str:
+    """Dedupe key for events detected in the page DOM by the extension."""
+    ts = int(round(float(event_ts_ms)))
+    return (
+        f"{app_id}|{normalize_conversation(conversation)}|"
+        f"{str(sender or '').strip()}|{ts}|{snippet_hash(snippet)}"
+    )
+
+
+def dbus_chat_event_key(
+    app_id: str, conversation: str, sender: str, snippet: str, event_ts_ms: float
+) -> str:
+    """Dedupe key for events derived from a browser D-Bus notification."""
+    bucket = int(float(event_ts_ms) // 3_600_000)
+    return (
+        f"{app_id}|{normalize_conversation(conversation)}|"
+        f"{str(sender or '').strip()}|{snippet_hash(snippet)}|{bucket}"
+    )
+
+
 @dataclass
 class PayrollChange:
     """One pull request the tracker decided is payroll, plus why it decided that."""
@@ -59,6 +91,8 @@ class PayrollChange:
     jev_payroll: float | None
     seen: bool
     created_at: float
+    review_status: str = ""
+    findings_count: int | None = None
 
 
 class Database:
@@ -98,7 +132,8 @@ class Database:
                 needs_me REAL,
                 urgency REAL,
                 jev_model TEXT,
-                decided_at REAL
+                decided_at REAL,
+                dedupe_key TEXT
             );
 
             -- Decision facts are kept longer than notifications: thresholds
@@ -147,6 +182,8 @@ class Database:
                 matched_terms TEXT NOT NULL DEFAULT '[]',
                 reason TEXT NOT NULL DEFAULT 'path',
                 jev_payroll REAL,
+                review_status TEXT NOT NULL DEFAULT '',
+                findings_count INTEGER,
                 seen INTEGER NOT NULL DEFAULT 0,
                 created_at REAL NOT NULL,
                 UNIQUE(repo, pr_id)
@@ -175,6 +212,27 @@ class Database:
                 acked_at REAL NOT NULL
             );
 
+            -- Chat events captured as they arrive (extension DOM observer or
+            -- browser D-Bus fallback). The dashboard Chats preview reads from
+            -- this persisted queue, never from the open page snapshot.
+            CREATE TABLE IF NOT EXISTS chat_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                app_id TEXT NOT NULL,
+                conversation TEXT NOT NULL DEFAULT '',
+                sender TEXT NOT NULL DEFAULT '',
+                snippet TEXT NOT NULL DEFAULT '',
+                event_ts REAL NOT NULL,
+                received_at REAL NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'message',
+                mine INTEGER NOT NULL DEFAULT 0,
+                read_at REAL,
+                dedupe_key TEXT NOT NULL UNIQUE
+            );
+            CREATE INDEX IF NOT EXISTS idx_chat_events_app_ts
+                ON chat_events(app_id, event_ts DESC);
+            CREATE INDEX IF NOT EXISTS idx_chat_events_read_at
+                ON chat_events(read_at);
+
         """)
 
         # Migration: decision facts on pre-existing notification rows.
@@ -184,9 +242,55 @@ class Database:
             ("urgency", "REAL"),
             ("jev_model", "TEXT"),
             ("decided_at", "REAL"),
+            ("dedupe_key", "TEXT"),
         ]:
             if column not in existing:
                 self._conn.execute(f"ALTER TABLE notifications ADD COLUMN {column} {column_type}")
+
+        # Dedupe key for notification rows synthesized from extension chat
+        # snapshots. Null for D-Bus / other rows, which are never deduped here.
+        self._conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_dedupe_key "
+            "ON notifications(dedupe_key) WHERE dedupe_key IS NOT NULL"
+        )
+
+        # Migration: chat_events columns on a pre-existing table (normally the
+        # CREATE TABLE above is enough; this keeps old DBs forward-compatible).
+        chat_columns = {
+            row[1] for row in self._conn.execute("PRAGMA table_info(chat_events)")
+        }
+        for column, column_type in [
+            ("conversation", "TEXT NOT NULL DEFAULT ''"),
+            ("sender", "TEXT NOT NULL DEFAULT ''"),
+            ("snippet", "TEXT NOT NULL DEFAULT ''"),
+            ("event_ts", "REAL NOT NULL DEFAULT 0"),
+            ("received_at", "REAL NOT NULL DEFAULT 0"),
+            ("kind", "TEXT NOT NULL DEFAULT 'message'"),
+            ("mine", "INTEGER NOT NULL DEFAULT 0"),
+            ("read_at", "REAL"),
+            ("dedupe_key", "TEXT NOT NULL DEFAULT ''"),
+        ]:
+            if column not in chat_columns:
+                self._conn.execute(
+                    f"ALTER TABLE chat_events ADD COLUMN {column} {column_type}"
+                )
+        self._conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_events_dedupe_key "
+            "ON chat_events(dedupe_key)"
+        )
+
+        # Migration: Argus review metadata on pre-existing payroll rows.
+        payroll_columns = {
+            row[1] for row in self._conn.execute("PRAGMA table_info(payroll_changes)")
+        }
+        for column, column_type in [
+            ("review_status", "TEXT NOT NULL DEFAULT ''"),
+            ("findings_count", "INTEGER"),
+        ]:
+            if column not in payroll_columns:
+                self._conn.execute(
+                    f"ALTER TABLE payroll_changes ADD COLUMN {column} {column_type}"
+                )
 
         # Error analytics moved to Olympus; drop the legacy tables for real.
         self._conn.executescript("""
@@ -203,13 +307,13 @@ class Database:
     def create_notification(
         self, app_id: str, app_name: str, summary: str = "", body: str = "",
         notif_id: int | None = None, x_shell_sender: str = "",
-        is_important: bool = False,
+        is_important: bool = False, dedupe_key: str | None = None,
     ) -> Notification | None:
         if not self._usable:
             return None
         try:
             # Migrate: add columns if they don't exist yet
-            for col, col_type in [("notif_id", "INTEGER"), ("x_shell_sender", "TEXT DEFAULT ''"), ("is_important", "INTEGER NOT NULL DEFAULT 0")]:
+            for col, col_type in [("notif_id", "INTEGER"), ("x_shell_sender", "TEXT DEFAULT ''"), ("is_important", "INTEGER NOT NULL DEFAULT 0"), ("dedupe_key", "TEXT")]:
                 try:
                     conn = self._connect()
                     conn.execute(f"ALTER TABLE notifications ADD COLUMN {col} {col_type}")
@@ -220,10 +324,13 @@ class Database:
             conn = self._connect()
             now = time.time()
             cur = conn.execute(
-                "INSERT INTO notifications (app_id, app_name, summary, body, created_at, notif_id, x_shell_sender, is_important) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (app_id, app_name, summary, body, now, notif_id, x_shell_sender, int(is_important)),
+                "INSERT OR IGNORE INTO notifications (app_id, app_name, summary, body, created_at, notif_id, x_shell_sender, is_important, dedupe_key) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (app_id, app_name, summary, body, now, notif_id, x_shell_sender, int(is_important), dedupe_key),
             )
+            if cur.rowcount == 0:
+                conn.commit()
+                return None
             row_id = cur.lastrowid
             self._cleanup_old(conn)
             conn.commit()
@@ -530,6 +637,155 @@ class Database:
             logger.error(f"clear_read failed: {e}")
             return 0
 
+    # ── Chat events queue ─────────────────────────────────────────
+
+    def _row_to_chat_event(self, row: sqlite3.Row) -> dict:
+        return {
+            "id": row["id"],
+            "app_id": row["app_id"],
+            "conversation": row["conversation"],
+            "sender": row["sender"],
+            "snippet": row["snippet"],
+            "event_ts": row["event_ts"],
+            "received_at": row["received_at"],
+            "kind": row["kind"],
+            "mine": bool(row["mine"]),
+            "read_at": row["read_at"],
+        }
+
+    def insert_chat_event(
+        self,
+        *,
+        app_id: str,
+        conversation: str,
+        sender: str,
+        snippet: str,
+        event_ts: float,
+        kind: str = "message",
+        mine: bool = False,
+        dedupe_key: str,
+    ) -> dict | None:
+        """Insert one event unless its dedupe key already exists."""
+        if not self._usable or not app_id or not snippet:
+            return None
+        try:
+            conn = self._connect()
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO chat_events "
+                "(app_id, conversation, sender, snippet, event_ts, received_at, "
+                "kind, mine, dedupe_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    app_id,
+                    str(conversation or "")[:200],
+                    str(sender or "")[:120],
+                    str(snippet or "")[:500],
+                    float(event_ts),
+                    time.time(),
+                    "reaction" if kind == "reaction" else "message",
+                    1 if mine else 0,
+                    dedupe_key,
+                ),
+            )
+            if cur.rowcount == 0:
+                conn.commit()
+                return None
+            row_id = cur.lastrowid
+            conn.commit()
+            row = conn.execute(
+                "SELECT id, app_id, conversation, sender, snippet, event_ts, "
+                "received_at, kind, mine, read_at FROM chat_events WHERE id=?",
+                (row_id,),
+            ).fetchone()
+            return self._row_to_chat_event(row) if row else None
+        except sqlite3.Error as e:
+            logger.error(f"insert_chat_event failed: {e}")
+            return None
+
+    def get_chat_events(self, limit: int = 100, app_id: str | None = None) -> list[dict]:
+        """Recent chat events, newest message time first."""
+        if not self._usable:
+            return []
+        try:
+            conn = self._connect()
+            if app_id:
+                rows = conn.execute(
+                    "SELECT id, app_id, conversation, sender, snippet, event_ts, "
+                    "received_at, kind, mine, read_at FROM chat_events "
+                    "WHERE app_id=? ORDER BY event_ts DESC, id DESC LIMIT ?",
+                    (app_id, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT id, app_id, conversation, sender, snippet, event_ts, "
+                    "received_at, kind, mine, read_at FROM chat_events "
+                    "ORDER BY event_ts DESC, id DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            return [self._row_to_chat_event(row) for row in rows]
+        except sqlite3.Error as e:
+            logger.error(f"get_chat_events failed: {e}")
+            return []
+
+    def has_similar_chat_event(
+        self,
+        app_id: str,
+        sender: str,
+        snippet_digest: str,
+        event_ts_ms: float,
+        window_ms: float = 600_000,
+    ) -> bool:
+        """True when an event with same sender+snippet exists within ±window."""
+        if not self._usable:
+            return False
+        try:
+            conn = self._connect()
+            rows = conn.execute(
+                "SELECT sender, snippet FROM chat_events "
+                "WHERE app_id=? AND event_ts >= ? AND event_ts <= ?",
+                (app_id, float(event_ts_ms) - window_ms, float(event_ts_ms) + window_ms),
+            ).fetchall()
+            for row in rows:
+                if str(row["sender"] or "").strip() != str(sender or "").strip():
+                    continue
+                if snippet_hash(row["snippet"]) == snippet_digest:
+                    return True
+            return False
+        except sqlite3.Error as e:
+            logger.error(f"has_similar_chat_event failed: {e}")
+            return False
+
+    def mark_chat_events_read(self, app_id: str, conversation: str) -> int:
+        """Mark queued events for one conversation read; returns rows updated."""
+        if not self._usable:
+            return 0
+        target = normalize_conversation(conversation)
+        if not target:
+            return 0
+        try:
+            conn = self._connect()
+            rows = conn.execute(
+                "SELECT id, conversation FROM chat_events "
+                "WHERE app_id=? AND read_at IS NULL",
+                (app_id,),
+            ).fetchall()
+            ids = [
+                row["id"]
+                for row in rows
+                if normalize_conversation(row["conversation"]) == target
+            ]
+            if not ids:
+                return 0
+            placeholders = ",".join("?" for _ in ids)
+            cur = conn.execute(
+                f"UPDATE chat_events SET read_at=? WHERE id IN ({placeholders})",
+                [time.time(), *ids],
+            )
+            conn.commit()
+            return cur.rowcount
+        except sqlite3.Error as e:
+            logger.error(f"mark_chat_events_read failed: {e}")
+            return 0
+
     # ── Payroll changes ───────────────────────────────────────────
 
     def _row_to_payroll_change(self, row: sqlite3.Row) -> PayrollChange:
@@ -552,6 +808,8 @@ class Database:
             jev_payroll=row["jev_payroll"],
             seen=bool(row["seen"]),
             created_at=row["created_at"],
+            review_status=row["review_status"] or "",
+            findings_count=row["findings_count"],
         )
 
     def get_payroll_changes(self, limit: int = 100) -> list[PayrollChange]:
@@ -593,6 +851,7 @@ class Database:
         source_branch: str, destination_branch: str, url: str, source_commit: str,
         updated_on: str, file_count: int, matched_paths: list[str],
         matched_terms: list[str], reason: str, jev_payroll: float | None,
+        review_status: str = "", findings_count: int | None = None,
     ) -> bool:
         """Insert or refresh a payroll change. Returns True when the board moved.
 
@@ -613,21 +872,24 @@ class Database:
                 conn.execute(
                     "INSERT INTO payroll_changes (repo, pr_id, title, author, state, "
                     "source_branch, destination_branch, url, source_commit, updated_on, "
-                    "file_count, matched_paths, matched_terms, reason, jev_payroll, seen, "
-                    "created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)",
+                    "file_count, matched_paths, matched_terms, reason, jev_payroll, "
+                    "review_status, findings_count, seen, created_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)",
                     (repo, pr_id, title, author, state, source_branch, destination_branch,
                      url, source_commit, updated_on, file_count, paths, terms, reason,
-                     jev_payroll, time.time()),
+                     jev_payroll, review_status, findings_count, time.time()),
                 )
                 conn.commit()
                 return True
 
             if existing["source_commit"] == source_commit:
-                # Only the PR metadata moved (a comment, a label). Keep the
-                # acknowledged state and stay quiet.
+                # Only the PR metadata moved (a comment, a label, or Argus
+                # finishing its review of this commit). Keep the acknowledged
+                # state and stay quiet.
                 conn.execute(
-                    "UPDATE payroll_changes SET state=?, updated_on=? WHERE repo=? AND pr_id=?",
-                    (state, updated_on, repo, pr_id),
+                    "UPDATE payroll_changes SET state=?, updated_on=?, review_status=?, "
+                    "findings_count=? WHERE repo=? AND pr_id=?",
+                    (state, updated_on, review_status, findings_count, repo, pr_id),
                 )
                 conn.commit()
                 return False
@@ -635,10 +897,11 @@ class Database:
             conn.execute(
                 "UPDATE payroll_changes SET title=?, author=?, state=?, source_branch=?, "
                 "destination_branch=?, url=?, source_commit=?, updated_on=?, file_count=?, "
-                "matched_paths=?, matched_terms=?, reason=?, jev_payroll=?, seen=0 "
-                "WHERE repo=? AND pr_id=?",
+                "matched_paths=?, matched_terms=?, reason=?, jev_payroll=?, "
+                "review_status=?, findings_count=?, seen=0 WHERE repo=? AND pr_id=?",
                 (title, author, state, source_branch, destination_branch, url, source_commit,
-                 updated_on, file_count, paths, terms, reason, jev_payroll, repo, pr_id),
+                 updated_on, file_count, paths, terms, reason, jev_payroll,
+                 review_status, findings_count, repo, pr_id),
             )
             conn.commit()
             return True
@@ -793,7 +1056,11 @@ class Database:
 
     def _cleanup_old(self, conn: sqlite3.Connection):
         cutoff = time.time() - _RETENTION_SECONDS
-        conn.execute("DELETE FROM notifications WHERE created_at < ?", (cutoff,))
+        # Unread rows are retained until the user handles them; only read rows
+        # fall off after 7 days.
+        conn.execute(
+            "DELETE FROM notifications WHERE is_read=1 AND created_at < ?", (cutoff,)
+        )
         payroll_cutoff = time.time() - _PAYROLL_RETENTION_SECONDS
         conn.execute(
             "DELETE FROM payroll_changes WHERE seen=1 AND created_at < ?", (payroll_cutoff,)

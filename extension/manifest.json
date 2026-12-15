@@ -8,5 +8,16 @@
 "content_security_policy": {
   "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' ws://localhost:9732 http://localhost:9732"
 },
-  "content_scripts": []
+  "content_scripts": [
+    {
+      "matches": ["https://discord.com/*"],
+      "js": ["content/chat-common.js", "content/discord.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://chat.google.com/*"],
+      "js": ["content/chat-common.js", "content/gchat.js"],
+      "run_at": "document_idle"
+    }
+  ]
 }

@@ -1,6 +1,8 @@
 import asyncio
 import logging
+import re
 import signal
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -21,7 +23,8 @@ from notif_importance import classify_importance
 import state
 from argus_client import argus_client
 from olympus_client import olympus_client
-from ws import router as ws_router
+from hera_client import hera_client
+from ws import router as ws_router, compute_unread
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
@@ -77,6 +80,91 @@ def resolve_notification_app(notif: dict):
     return None
 
 
+_ISO_MARKS = re.compile(r"[\u2068\u2069]")
+_ORIGIN_LINE = re.compile(r"^(?:[a-z0-9-]+\.)+[a-z]{2,6}$")
+_THREAD_PREFIX = re.compile(r"^Thread\s+in:\s*", re.I)
+_REACTION_TEXT = re.compile(r"\b(?:reacted|reaction)\b", re.I)
+
+
+def _clean_chat_text(value) -> str:
+    return " ".join(_ISO_MARKS.sub("", str(value or "")).split()).strip()
+
+
+def _strip_origin_line(body: str) -> str:
+    lines = str(body or "").split("\n")
+    if len(lines) < 2:
+        return str(body or "").strip()
+    if not _ORIGIN_LINE.match(lines[0].strip()):
+        return str(body or "").strip()
+    return "\n".join(lines[1:]).strip()
+
+
+def parse_chat_notification(app, notif: dict) -> tuple[str, str, str, str]:
+    """Derive (conversation, sender, snippet, kind) from a browser D-Bus notif."""
+    summary = _clean_chat_text(notif.get("summary", ""))
+    body = _strip_origin_line(notif.get("body", ""))
+    snippet = _clean_chat_text(body) or summary
+    snippet = snippet[:200]
+
+    sender = ""
+    conversation = ""
+    if app.id == "discord-work":
+        match = re.match(r"^(.+?)\s*\(\s*#?([^,()]+)(?:,\s*[^)]*)?\)\s*$", summary)
+        if match:
+            sender = _clean_chat_text(match.group(1))
+            conversation = _clean_chat_text(match.group(2))
+        else:
+            conversation = summary
+            sender = summary
+    else:
+        raw = _THREAD_PREFIX.sub("", summary)
+        match = re.match(r"^(.+?)\s*\(([^()]*)\)\s*$", raw)
+        if match:
+            sender = _clean_chat_text(match.group(1))
+            conversation = _clean_chat_text(match.group(2))
+        elif _THREAD_PREFIX.match(summary):
+            conversation = _clean_chat_text(raw)
+        else:
+            conversation = _clean_chat_text(raw)
+            sender = _clean_chat_text(raw)
+
+    combined = f"{notif.get('summary', '')}\n{notif.get('body', '')}"
+    kind = "reaction" if _REACTION_TEXT.search(combined) else "message"
+    return conversation or summary, sender, snippet, kind
+
+
+def record_dbus_chat_event(app, notif: dict):
+    """Store a browser notification as a queued chat event, deduped.
+
+    Skips when a matching event (same app, sender, snippet) already exists
+    within ±10 minutes — typically the extension's DOM observer got there
+    first. The dedupe key includes an hour bucket for notifications that
+    arrive without a matching extension event.
+    """
+    conversation, sender, snippet, kind = parse_chat_notification(app, notif)
+    if not snippet:
+        return None
+    try:
+        timestamp = float(notif.get("timestamp") or time.time())
+    except (TypeError, ValueError):
+        timestamp = time.time()
+    event_ts_ms = timestamp * 1000.0
+    digest = db.snippet_hash(snippet)
+    if db.db.has_similar_chat_event(app.id, sender, digest, event_ts_ms):
+        return None
+    key = db.dbus_chat_event_key(app.id, conversation, sender, snippet, event_ts_ms)
+    return db.db.insert_chat_event(
+        app_id=app.id,
+        conversation=conversation,
+        sender=sender,
+        snippet=snippet,
+        event_ts=event_ts_ms,
+        kind=kind,
+        mine=app.is_self_sender(sender),
+        dedupe_key=key,
+    )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup and shutdown lifecycle."""
@@ -112,7 +200,30 @@ async def lifespan(app: FastAPI):
             app_id = app.id
             app_name_display = app.name
 
-            # Persist to SQLite
+            # Browser notifications always feed the persisted chat-event queue.
+            chat_event = (
+                record_dbus_chat_event(app, notif)
+                if app.type == "browser"
+                else None
+            )
+
+            # Extension snapshot is primary for browser apps: when it is fresh,
+            # D-Bus browser notifications no longer create notification rows.
+            fresh_snapshot = (
+                app.type == "browser" and state.has_fresh_snapshot(app.id)
+            )
+            if fresh_snapshot:
+                logger.info(
+                    f"D-Bus browser notif logged (fresh extension snapshot): "
+                    f"app={app_id} summary=\"{notif.get('summary', '')[:40]}\" "
+                    f"chat_event={'yes' if chat_event else 'no'}"
+                )
+                if chat_event:
+                    from ws import broadcast_state
+                    await broadcast_state()
+                continue
+
+            # Persist to SQLite (native apps, or browser fallback when stale)
             summary = notif.get("summary", "")
             body = notif.get("body", "")
             is_important = classify_importance(app_id, app_name_display, summary, body)
@@ -136,6 +247,9 @@ async def lifespan(app: FastAPI):
                 from ws import broadcast_notification
                 await broadcast_notification(notification)
                 jev.start(notification, app)
+            if chat_event:
+                from ws import broadcast_state
+                await broadcast_state()
 
     bridge_task = asyncio.create_task(_bridge_dbus())
 
@@ -183,6 +297,9 @@ async def lifespan(app: FastAPI):
     # Poll Olympus for active payroll errors (broadcasts via ws.py)
     await olympus_client.start()
 
+    # Poll Hera for current sprint signals (broadcasts via ws.py)
+    await hera_client.start()
+
     # Send initial calendar state to new dashboards
     from ws import broadcast_calendar
     await broadcast_calendar()
@@ -219,6 +336,7 @@ async def lifespan(app: FastAPI):
 
     await argus_client.stop()
     await olympus_client.stop()
+    await hera_client.stop()
 
     await system_monitor.stop()
     await spotify_listener.stop()
@@ -256,8 +374,21 @@ async def get_state():
 
 @app.get("/api/notifications")
 async def get_notifications(limit: int = 200):
-    """Return recent notifications from SQLite."""
-    return [n.__dict__ for n in db.db.get_all(limit=limit)]
+    """Return recent notifications in the same wire shape as the WebSocket."""
+    return [jev.notification_payload(n) for n in db.db.get_all(limit=limit)]
+
+
+@app.get("/api/chat-events")
+async def get_chat_events(limit: int = 100):
+    """Return queued chat events, newest message time first."""
+    clamped = max(1, min(int(limit), 500))
+    return db.db.get_chat_events(limit=clamped)
+
+
+@app.get("/api/unread")
+async def get_unread():
+    """Return server-computed unread counts by app and configured room group."""
+    return compute_unread()
 
 
 @app.post("/api/control")

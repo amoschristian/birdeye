@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'preact/hooks';
 import type {
-  AppConfig, TabState, Notification, MonitorData, SpotifyState,
+  AppConfig, TabState, Notification, ChatEvent, MonitorData, SpotifyState,
   CalendarEvent, PayrollChange, ServerMessage, ClientMessage,
-  SpotifyLoopMode, OlympusStatus,
+  SpotifyLoopMode, OlympusStatus, HeraStatus, UnreadCounts,
 } from '../types';
 import { useSound } from './useSound';
 
@@ -16,10 +16,12 @@ interface UseWebSocketReturn {
   apps: AppConfig[];
   tabs: TabState[];
   notifications: Notification[];
+  chatEvents: ChatEvent[];
   monitorData: MonitorData | null;
   spotifyData: SpotifyState | null;
   calendarEvents: CalendarEvent[];
   connected: boolean;
+  unreadCounts: UnreadCounts | null;
   soundMuted: boolean;
   manualSoundMuted: boolean;
   toggleSoundMuted: () => void;
@@ -28,14 +30,22 @@ interface UseWebSocketReturn {
   deleteNotification: (id: number) => void;
   markAllRead: (appId?: string, scope?: string | null) => void;
   clearRead: () => void;
-  focusApp: (appId: string, notifId?: number) => void;
+  chatMarkRead: (appId: string, conversation: string) => void;
+  focusApp: (appId: string, notifId?: number, conversation?: string) => Promise<boolean>;
   spotifyCommand: (command: SpotifyCommand) => void;
   switchWorkspace: () => void;
   goToWorkspace: (workspace: number) => void;
   payrollChanges: PayrollChange[];
   openPayroll: (url: string) => void;
   olympusStatus: OlympusStatus | null;
+  heraStatus: HeraStatus | null;
   ackOlympus: () => void;
+}
+
+interface PendingFocus {
+  appId: string;
+  resolve: (ok: boolean) => void;
+  timer: number;
 }
 
 function calcUnreadCounts(notifications: Notification[]): Record<string, number> {
@@ -52,16 +62,20 @@ export function useWebSocket(host: string): UseWebSocketReturn {
   const [apps, setApps] = useState<AppConfig[]>([]);
   const [tabs, setTabs] = useState<TabState[]>([]);
   const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [chatEvents, setChatEvents] = useState<ChatEvent[]>([]);
   const [monitorData, setMonitorData] = useState<MonitorData | null>(null);
   const [spotifyData, setSpotifyData] = useState<SpotifyState | null>(null);
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
   const [payrollChanges, setPayrollChanges] = useState<PayrollChange[]>([]);
   const [olympusStatus, setOlympusStatus] = useState<OlympusStatus | null>(null);
+  const [heraStatus, setHeraStatus] = useState<HeraStatus | null>(null);
   const [connected, setConnected] = useState(false);
+  const [unreadCounts, setUnreadCounts] = useState<UnreadCounts | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryCountRef = useRef(0);
   const appsRef = useRef<AppConfig[]>([]);
+  const pendingFocusRef = useRef<PendingFocus[]>([]);
 
   const {
     play: playSound,
@@ -76,11 +90,49 @@ export function useWebSocket(host: string): UseWebSocketReturn {
     appsRef.current = apps;
   }, [apps]);
 
-  // Recalculate unread counts whenever notifications change
+  // Prefer server unreadByApp; fall back to counting unread notification rows.
   useEffect(() => {
-    const counts = calcUnreadCounts(notifications);
-    setApps((prev) => prev.map((a) => ({ ...a, unread: counts[a.id] || 0 })));
-  }, [notifications]);
+    const local = calcUnreadCounts(notifications);
+    setApps((prev) =>
+      prev.map((a) => ({
+        ...a,
+        unread: unreadCounts
+          ? (unreadCounts.unreadByApp[a.id] ?? 0)
+          : (local[a.id] || 0),
+      }))
+    );
+  }, [notifications, unreadCounts]);
+
+  const applyUnread = useCallback((data: Partial<UnreadCounts>) => {
+    if (!data || !data.unreadByApp || typeof data.unreadByApp !== 'object') return;
+    setUnreadCounts({
+      unreadByApp: data.unreadByApp,
+      primaryUnreadByApp: data.primaryUnreadByApp ?? data.unreadByApp,
+      unreadByRoom: data.unreadByRoom ?? {},
+    });
+  }, []);
+
+  const resolvePendingFocus = useCallback((appId: string, success: boolean) => {
+    const remaining: PendingFocus[] = [];
+    for (const pending of pendingFocusRef.current) {
+      if (pending.appId === appId) {
+        clearTimeout(pending.timer);
+        pending.resolve(success);
+      } else {
+        remaining.push(pending);
+      }
+    }
+    pendingFocusRef.current = remaining;
+  }, []);
+
+  const failPendingFocus = useCallback(() => {
+    const pending = pendingFocusRef.current;
+    pendingFocusRef.current = [];
+    for (const entry of pending) {
+      clearTimeout(entry.timer);
+      entry.resolve(false);
+    }
+  }, []);
 
   const connect = useCallback(() => {
     if (wsRef.current?.readyState === WebSocket.OPEN ||
@@ -101,6 +153,8 @@ export function useWebSocket(host: string): UseWebSocketReturn {
           setApps(data.apps.map((a) => ({ ...a, unread: 0 })));
           setTabs(data.tabs);
           setNotifications(data.notifications);
+          setChatEvents(data.chat_events ?? []);
+          applyUnread(data);
         } else if (data.type === 'tabs') {
           setApps((prev) => {
             const incoming = data.apps;
@@ -110,8 +164,10 @@ export function useWebSocket(host: string): UseWebSocketReturn {
             });
           });
           setTabs(data.tabs);
+          applyUnread(data);
         } else if (data.type === 'notification') {
           setNotifications((prev) => [data.notification, ...prev].slice(0, 200));
+          applyUnread(data);
           // A deploy/test room is read on the user's schedule, so it never
           // chimes — the split would be cosmetic otherwise.
           if (!data.notification.room_scope) {
@@ -122,10 +178,13 @@ export function useWebSocket(host: string): UseWebSocketReturn {
           setNotifications((prev) =>
             prev.map((n) => (n.id === data.id ? { ...n, is_read: true } : n))
           );
+          applyUnread(data);
         } else if (data.type === 'notification_deleted') {
           setNotifications((prev) => prev.filter((n) => n.id !== data.id));
+          applyUnread(data);
         } else if (data.type === 'focus_ack') {
-          console.log(`Focus ${data.appId}: ${data.success ? '✓' : '✗'}`);
+          resolvePendingFocus(data.appId, data.success);
+          console.log(`Focus ${data.appId}: ${data.success ? '✓' : '✗'}${data.reason ? ` (${data.reason})` : ''}`);
         } else if (data.type === 'monitor') {
           setMonitorData({
             cpu: data.cpu,
@@ -162,9 +221,23 @@ export function useWebSocket(host: string): UseWebSocketReturn {
             by_severity: data.by_severity,
             unacked_issues: data.unacked_issues,
             unacked_occurrences: data.unacked_occurrences,
+            unacked_by_env: data.unacked_by_env,
+            unacked_items: data.unacked_items,
+            payroll: data.payroll,
             top_issue: data.top_issue,
             last_seen: data.last_seen,
             checked_at: data.checked_at,
+            error: data.error,
+          });
+        } else if (data.type === 'hera_status') {
+          setHeraStatus({
+            available: data.available,
+            sprintName: data.sprintName,
+            sprintDay: data.sprintDay,
+            sprintTotal: data.sprintTotal,
+            stuckCount: data.stuckCount,
+            handoffGaps: data.handoffGaps,
+            idleTickets: data.idleTickets ?? [],
             error: data.error,
           });
         }
@@ -175,13 +248,14 @@ export function useWebSocket(host: string): UseWebSocketReturn {
 
     ws.onclose = () => {
       setConnected(false);
+      failPendingFocus();
       wsRef.current = null;
       scheduleRetry();
     };
 
     ws.onerror = () => ws.close();
     wsRef.current = ws;
-  }, [host]);
+  }, [host, applyUnread, resolvePendingFocus, failPendingFocus]);
 
   const scheduleRetry = useCallback(() => {
     if (retryRef.current) return;
@@ -207,27 +281,33 @@ export function useWebSocket(host: string): UseWebSocketReturn {
     }
   }, []);
 
+  const isOpen = useCallback(() => wsRef.current?.readyState === WebSocket.OPEN, []);
+
   const markRead = useCallback((id: number) => {
+    if (!isOpen()) return;
     sendMessage({ action: 'mark_read', id });
     // Optimistically mark as read in local state
     setNotifications((prev) =>
       prev.map((n) => (n.id === id ? { ...n, is_read: true } : n))
     );
-  }, [sendMessage]);
+  }, [sendMessage, isOpen]);
 
   const deleteNotification = useCallback((id: number) => {
+    if (!isOpen()) return;
     sendMessage({ action: 'notification_delete', id });
     // Optimistically drop it; the server echo confirms.
     setNotifications((prev) => prev.filter((n) => n.id !== id));
-  }, [sendMessage]);
+  }, [sendMessage, isOpen]);
 
   const clearRead = useCallback(() => {
+    if (!isOpen()) return;
     sendMessage({ action: 'clear_read' });
     // Optimistically remove read notifications
     setNotifications((prev) => prev.filter((n) => !n.is_read));
-  }, [sendMessage]);
+  }, [sendMessage, isOpen]);
 
   const markAllRead = useCallback((appId?: string, scope?: string | null) => {
+    if (!isOpen()) return;
     // Omitting scope marks everything; "" marks the primary view only, which
     // is what the main board clears so room traffic is not swept away unseen.
     const scoped = scope !== undefined;
@@ -245,7 +325,13 @@ export function useWebSocket(host: string): UseWebSocketReturn {
         return { ...n, is_read: true };
       })
     );
-  }, [sendMessage]);
+  }, [sendMessage, isOpen]);
+
+  const chatMarkRead = useCallback((appId: string, conversation: string) => {
+    const target = conversation.trim();
+    if (!isOpen() || !appId || !target) return;
+    sendMessage({ action: 'chat_mark_read', appId, conversation: target });
+  }, [sendMessage, isOpen]);
 
   const switchWorkspace = useCallback(() => {
     sendMessage({ action: 'switch_workspace', next: true });
@@ -255,9 +341,27 @@ export function useWebSocket(host: string): UseWebSocketReturn {
     sendMessage({ action: 'switch_workspace', workspace });
   }, [sendMessage]);
 
-  const focusApp = useCallback((appId: string, notifId?: number) => {
-    sendMessage({ action: 'focus', appId, ...(notifId ? { notifId } : {}) });
-  }, [sendMessage]);
+  const focusApp = useCallback((appId: string, notifId?: number, conversation?: string): Promise<boolean> => {
+    return new Promise((resolve) => {
+      if (!isOpen()) {
+        resolve(false);
+        return;
+      }
+      sendMessage({
+        action: 'focus',
+        appId,
+        ...(notifId ? { notifId } : {}),
+        ...(conversation ? { conversation } : {}),
+      });
+      const timer = window.setTimeout(() => {
+        pendingFocusRef.current = pendingFocusRef.current.filter(
+          (entry) => entry.timer !== timer
+        );
+        resolve(false);
+      }, 4000);
+      pendingFocusRef.current.push({ appId, resolve, timer });
+    });
+  }, [sendMessage, isOpen]);
 
   const spotifyCommand = useCallback((command: SpotifyCommand) => {
     sendMessage({ action: 'spotify', ...command });
@@ -271,5 +375,5 @@ export function useWebSocket(host: string): UseWebSocketReturn {
     sendMessage({ action: 'olympus_ack' });
   }, [sendMessage]);
 
-  return { apps, tabs, notifications, payrollChanges, monitorData, spotifyData, calendarEvents, connected, soundMuted, manualSoundMuted, toggleSoundMuted, setEventSoundMuted, markRead, deleteNotification, markAllRead, clearRead, focusApp, spotifyCommand, switchWorkspace, goToWorkspace, openPayroll, olympusStatus, ackOlympus };
+  return { apps, tabs, notifications, chatEvents, payrollChanges, monitorData, spotifyData, calendarEvents, connected, unreadCounts, soundMuted, manualSoundMuted, toggleSoundMuted, setEventSoundMuted, markRead, deleteNotification, markAllRead, clearRead, chatMarkRead, focusApp, spotifyCommand, switchWorkspace, goToWorkspace, openPayroll, olympusStatus, heraStatus, ackOlympus };
 }

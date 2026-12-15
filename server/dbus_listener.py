@@ -292,72 +292,115 @@ class DBusListener:
             )
 
     def _run_monitor(self):
-        """Thread target: run dbus-monitor and parse its output."""
+        """Thread target: run dbus-monitor, restarting with backoff on exit."""
         if not self._check_dbus_monitor():
             return
 
-        try:
-            self._process = subprocess.Popen(
-                [
-                    "dbus-monitor", "--session", "--monitor",
-                    "type='method_call',"
-                    "interface='org.freedesktop.Notifications',"
-                    "member='Notify'",
-                    "type='method_return'",
-                ],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                bufsize=1,
-            )
-        except (FileNotFoundError, subprocess.SubprocessError) as e:
-            logger.warning(f"Cannot start dbus-monitor: {e}")
-            return
-
-        logger.info("D-Bus monitor active (calls + returns)...")
-
-        buffer: list[str] = []
-        in_block = False
-        block_is_call = False
-
-        try:
-            while not self._stop_event.is_set():
-                line = self._process.stdout.readline()
-                if not line:
+        backoff = 2
+        while not self._stop_event.is_set():
+            started = time.time()
+            try:
+                self._process = subprocess.Popen(
+                    [
+                        "dbus-monitor", "--session", "--monitor",
+                        "type='method_call',"
+                        "interface='org.freedesktop.Notifications',"
+                        "member='Notify'",
+                        "type='method_return'",
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    bufsize=1,
+                )
+            except (FileNotFoundError, subprocess.SubprocessError) as e:
+                logger.error(
+                    f"Cannot start dbus-monitor: {e}; retrying in {backoff}s"
+                )
+                if self._stop_event.wait(backoff):
                     break
+                backoff = min(backoff * 2, 30)
+                continue
 
-                # Detect start of a method_call or method_return block
-                if line.startswith("method call "):
-                    if buffer:
-                        self._flush_buffer(buffer, block_is_call)
-                    buffer = [line]
-                    in_block = True
-                    block_is_call = True
-                elif line.startswith("method return "):
-                    if buffer:
-                        self._flush_buffer(buffer, block_is_call)
-                    buffer = [line]
-                    in_block = True
-                    block_is_call = False
-                elif line.startswith("signal "):
-                    # Flush any pending block, skip signals
-                    if buffer:
-                        self._flush_buffer(buffer, block_is_call)
-                    buffer = []
-                    in_block = False
-                elif in_block:
-                    buffer.append(line)
+            logger.info("D-Bus monitor active (calls + returns)...")
 
-        except Exception as e:
-            logger.error(f"dbus-monitor read error: {e}")
-        finally:
-            if buffer:
-                self._flush_buffer(buffer, block_is_call)
-            if self._process:
-                try:
-                    self._process.terminate()
-                except Exception:
-                    pass
+            buffer: list[str] = []
+            in_block = False
+            block_is_call = False
+            exit_code = None
+            stderr_text = ""
+
+            try:
+                while not self._stop_event.is_set():
+                    line = self._process.stdout.readline()
+                    if not line:
+                        break
+
+                    # Detect start of a method_call or method_return block
+                    if line.startswith("method call "):
+                        if buffer:
+                            self._flush_buffer(buffer, block_is_call)
+                        buffer = [line]
+                        in_block = True
+                        block_is_call = True
+                    elif line.startswith("method return "):
+                        if buffer:
+                            self._flush_buffer(buffer, block_is_call)
+                        buffer = [line]
+                        in_block = True
+                        block_is_call = False
+                    elif line.startswith("signal "):
+                        # Flush any pending block, skip signals
+                        if buffer:
+                            self._flush_buffer(buffer, block_is_call)
+                        buffer = []
+                        in_block = False
+                    elif in_block:
+                        buffer.append(line)
+
+            except Exception as e:
+                logger.error(f"dbus-monitor read error: {e}")
+            finally:
+                if buffer:
+                    self._flush_buffer(buffer, block_is_call)
+                process = self._process
+                self._process = None
+                if process:
+                    try:
+                        process.terminate()
+                    except Exception:
+                        pass
+                    try:
+                        exit_code = process.wait(timeout=2)
+                    except Exception:
+                        try:
+                            process.kill()
+                        except Exception:
+                            pass
+                    try:
+                        if process.stderr:
+                            stderr_text = process.stderr.read() or ""
+                    except Exception:
+                        pass
+
+            if self._stop_event.is_set():
+                break
+
+            elapsed = time.time() - started
+            # A long-lived monitor that dies resets the backoff; a tight crash
+            # loop escalates 2s -> 30s so it cannot spin the CPU.
+            if elapsed > 30:
+                backoff = 2
+            detail = f"code={exit_code}" if exit_code is not None else "code=?"
+            stderr_line = stderr_text.strip().splitlines()[-1] if stderr_text.strip() else ""
+            logger.error(
+                f"dbus-monitor exited after {elapsed:.1f}s ({detail})"
+                + (f": {stderr_line}" if stderr_line else "")
+                + f"; restarting in {backoff}s"
+            )
+            if self._stop_event.wait(backoff):
+                break
+            backoff = min(backoff * 2, 30)
 
     def _flush_buffer(self, buffer: list[str], is_call: bool):
         """Process a complete method_call or method_return block."""

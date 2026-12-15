@@ -8,11 +8,13 @@ import {
   unreadInConversation,
   type GroupFilter,
 } from './helpers';
-import { Dock, type Screen } from './components/Dock';
+import type { Screen } from './components/Dock';
+import { Strip } from './components/Strip';
 import { HomeScreen } from './components/HomeScreen';
 import { TrafficScreen } from './components/TrafficScreen';
 import { RoomsScreen } from './components/RoomsScreen';
 import { roomGroupCounts, type RoomGroupCount } from '../utils/rooms';
+import { targetConversationName } from '../utils/conversations';
 import { PayrollScreen } from './components/PayrollScreen';
 import { PayrollDetailScreen } from './components/PayrollDetailScreen';
 import { groupPayroll, type PayrollGroup } from '../utils/payrollGroups';
@@ -37,17 +39,23 @@ function useViewportScale() {
 export function CockpitApp() {
   const {
     apps,
+    tabs,
     notifications,
+    chatEvents,
+    monitorData,
     payrollChanges,
     olympusStatus,
+    heraStatus,
     ackOlympus,
-    monitorData,
     spotifyData,
     calendarEvents,
+    connected,
+    unreadCounts,
     soundMuted,
     toggleSoundMuted,
     markRead,
     markAllRead,
+    chatMarkRead,
     focusApp,
     goToWorkspace,
     openPayroll,
@@ -91,11 +99,28 @@ export function CockpitApp() {
     () => unread.filter((notification) => !notification.room_scope),
     [unread]
   );
+  const serverPrimaryUnread = unreadCounts?.primaryUnreadByApp
+    ? Object.values(unreadCounts.primaryUnreadByApp).some((count) => count > 0)
+    : false;
   const condition: Condition =
-    priority.length > 0 ? 'red' : primaryUnread.length > 0 ? 'warn' : 'ok';
+    priority.length > 0 ? 'red' : primaryUnread.length > 0 || serverPrimaryUnread ? 'warn' : 'ok';
+
+  const chatApps = useMemo(() => apps.filter((app) => app.type === 'browser'), [apps]);
+  const serverPrimary = unreadCounts?.primaryUnreadByApp ?? unreadCounts?.unreadByApp ?? null;
+  const chatUnseen = serverPrimary
+    ? chatApps.reduce((total, app) => total + (serverPrimary[app.id] ?? 0), 0)
+    : unread.filter(
+        (notification) =>
+          !notification.room_scope &&
+          chatApps.some((app) => app.id === notification.app_id)
+      ).length;
 
   // The Rooms screen owns these groups exclusively: no other screen renders them.
-  const rooms = useMemo(() => roomGroupCounts(unread, apps), [unread, apps]);
+  const roomServerCounts = unreadCounts?.unreadByRoom ?? null;
+  const rooms = useMemo(
+    () => roomGroupCounts(unread, apps, roomServerCounts),
+    [unread, apps, roomServerCounts]
+  );
   const roomCount = rooms.reduce((total, room) => total + room.count, 0);
   // One row per ticket: yuvohub and yuvo-web carry the same PRODUCT-####.
   const payrollGroups = useMemo(() => groupPayroll(payrollChanges), [payrollChanges]);
@@ -113,10 +138,53 @@ export function CockpitApp() {
     return siblings.length;
   };
 
-  const handleOpen = (notification: Notification) => {
-    focusApp(notification.app_id, notification.notif_id ?? undefined);
-    markConversationRead(notification);
-    showToast('Opening ' + (appOf(apps, notification.app_id)?.name ?? notification.app_name));
+  const handleOpen = async (notification: Notification) => {
+    const appName = appOf(apps, notification.app_id)?.name ?? notification.app_name;
+    const conversation =
+      targetConversationName(notification.app_id, tabs, notification, chatEvents) ||
+      undefined;
+    showToast('Opening ' + appName);
+    const success = await focusApp(
+      notification.app_id,
+      notification.notif_id ?? undefined,
+      conversation
+    );
+    if (!success) {
+      console.warn(`Focus failed for ${notification.app_id}; leaving unread`);
+      showToast('Could not open ' + appName);
+      return;
+    }
+    if (conversation) chatMarkRead(notification.app_id, conversation);
+    const count = markConversationRead(notification);
+    if (count > 1) showToast(`${count} messages marked read`);
+  };
+
+  const handleOpenApp = async (appId: string, notification?: Notification | null) => {
+    if (notification) {
+      await handleOpen(notification);
+      return;
+    }
+    const appName = appOf(apps, appId)?.name ?? appId;
+    const conversation =
+      targetConversationName(appId, tabs, null, chatEvents) || undefined;
+    showToast('Opening ' + appName);
+    const success = await focusApp(appId, undefined, conversation);
+    if (!success) {
+      console.warn(`Focus failed for ${appId}; leaving unread`);
+      showToast('Could not open ' + appName);
+      return;
+    }
+    if (conversation) chatMarkRead(appId, conversation);
+  };
+
+  const handleMarkChannelRead = (appId: string, notification?: Notification | null) => {
+    if (notification) {
+      const count = markConversationRead(notification);
+      showToast(count > 1 ? `${count} messages marked read` : 'Marked read');
+      return;
+    }
+    markAllRead(appId, '');
+    showToast('Marked read');
   };
 
   const handleMarkRead = (id: number) => {
@@ -196,21 +264,28 @@ export function CockpitApp() {
         style={{ transform: `scale(${scale})` }}
       >
         <StatusBar
-          monitor={monitorData}
           events={calendarEvents}
+          connected={connected}
+          chatUnseen={chatUnseen}
+          soundMuted={soundMuted}
           onWorkspace={goToWorkspace}
+          onToggleSoundMute={toggleSoundMuted}
         />
 
         <main class="screens">
           {screen === 'home' && (
             <HomeScreen
               apps={apps}
+              tabs={tabs}
               notifications={notifications}
+              chatEvents={chatEvents}
+              unreadCounts={unreadCounts}
               payrollGroups={payrollGroups}
               olympusStatus={olympusStatus}
-              onOpenChannel={handleOpenChannel}
-              onOpenPayroll={() => setScreen('payroll')}
-              onOpenChange={handleSelectTicket}
+              heraStatus={heraStatus}
+              onOpenApp={handleOpenApp}
+              onMarkChannelRead={handleMarkChannelRead}
+              onOpenPullRequest={handleOpenPullRequest}
               onAckOlympus={handleAckOlympus}
             />
           )}
@@ -279,16 +354,9 @@ export function CockpitApp() {
           onCommand={spotifyCommand}
         />
 
-        <Dock
-          screen={screen}
-          onSelect={handleSelectScreen}
-          planCount={planCount}
-          payrollCount={payrollCount}
-          hasRooms={rooms.length > 0}
-          roomCount={roomCount}
-          muted={soundMuted}
-          onToggleMute={toggleSoundMuted}
+        <Strip
           spotify={spotifyData}
+          monitor={monitorData}
           mediaOpen={mediaOpen}
           onMedia={() => setMediaOpen((open) => !open)}
         />
