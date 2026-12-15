@@ -145,6 +145,7 @@ gradients. Depth comes from tonal steps and 2–3px bottom bevels.
 | `--amber-low` | `#3d4148` | Neutral charcoal bottom bevel of accent fills |
 | `--cyan` | `#63b8a6` | Same teal accent: focus outline, status items, room/channel labels, rates, chips |
 | `--alert` | `#d1665f` | Console alarm edge, alert borders/flags, kill action, wording flash |
+| `--warn` | `#d6a24c` | Waiting on you, not burning: PRs awaiting review, handoff gaps, idle tickets |
 | `--ok` | `#93bd7d` | Now/online state, check actions, mark buttons, toast edge |
 | `--sans` | `"Space Grotesk", system-ui, sans-serif` | Structure and prose |
 | `--mono` | `"JetBrains Mono", ui-monospace, monospace` | Data, counts, clock, labels |
@@ -405,3 +406,12 @@ status items switch to `--dim`.
 - Don't set full sentences in mono or switch chrome to sentence case.
 - Don't fabricate zero values for missing telemetry.
 - Don't add responsive reflow or page-level scroll that breaks the fixed frame.
+
+## Home status colour semantics
+
+Home's pulse row (Olympus / Argus / Hera) uses one colour per meaning: neutral
+ink = fine, `--warn` = waiting on you, `--alert` = act now (unacked PROD payroll
+error, stuck ticket), teal = selection and focus only, `--ok` = reviewed or
+acknowledged (small check, never a filled block). A source in alert opens its
+detail region automatically; any tile can be tapped to open or close its detail,
+and the `↗` button opens the app.

@@ -335,7 +335,7 @@ export function HomeScreen({
         item.payroll !== false && (item.environments ?? []).includes('prod')
     )
     .sort((a, b) => (b.last_seen ?? 0) - (a.last_seen ?? 0))
-    .slice(0, 2);
+    .slice(0, 3);
   const olympusUrl = olympusStatus?.url || 'http://127.0.0.1:9733/';
   const olympusUnacked = olympusStatus?.unacked_issues ?? 0;
 
@@ -351,256 +351,293 @@ export function HomeScreen({
     heraTotal > 0 ? Math.max(0, Math.min(100, Math.round((heraDay / heraTotal) * 100))) : 0;
   const idleTickets = heraStatus?.idleTickets ?? [];
 
+  // Severity per source: alert = act now, warn = waiting on you, ok = calm,
+  // muted = unreachable. Space and colour follow this, not the other way round.
+  type Tone = 'alert' | 'warn' | 'ok' | 'muted';
+  type SourceId = 'olympus' | 'hera' | 'argus';
+
+  const olympusTone: Tone = !olympusAvailable
+    ? 'muted'
+    : olympusCounts.prod > 0
+      ? 'alert'
+      : olympusUnacked > 0
+        ? 'warn'
+        : 'ok';
+  const heraStuck = heraStatus?.stuckCount ?? 0;
+  const heraGaps = heraStatus?.handoffGaps ?? 0;
+  const heraTone: Tone = !heraAvailable
+    ? 'muted'
+    : heraStuck > 0
+      ? 'alert'
+      : heraGaps > 0 || idleTickets.length > 0
+        ? 'warn'
+        : 'ok';
+  const argusTone: Tone = awaitingCount > 0 ? 'warn' : 'ok';
+
+  // Only red states open the detail region by themselves; a tap opens any other.
+  const autoFocus: SourceId | null =
+    olympusTone === 'alert' ? 'olympus' : heraTone === 'alert' ? 'hera' : null;
+  const [picked, setPicked] = useState<SourceId | null>(null);
+  const focus: SourceId | null = picked ?? autoFocus;
+  const toggle = (id: SourceId) => setPicked(focus === id ? null : id);
+
+  const topError = prodErrors[0] ?? (olympusStatus?.unacked_items ?? [])[0] ?? null;
+  const olympusLine = !olympusAvailable
+    ? olympusStatus === null
+      ? 'Checking…'
+      : 'Offline'
+    : topError
+      ? `${topError.exception_type || 'Error'} · ${topError.endpoint || topError.exception_value || ''}`
+      : 'No unacked payroll errors';
+  const olympusSecondary = [
+    olympusCounts.uat > 0 ? `UAT ${olympusCounts.uat}` : '',
+    olympusCounts.rel > 0 ? `REL ${olympusCounts.rel}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const heraLine = !heraAvailable
+    ? heraStatus === null
+      ? 'Checking…'
+      : 'Offline'
+    : [
+        heraTotal > 0 ? `D${heraDay}/${heraTotal}` : '',
+        `${heraStuck} stuck`,
+        `${heraGaps} ${heraGaps === 1 ? 'gap' : 'gaps'}`,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+  const newestGroup = payrollGroups[0] ?? null;
+  const argusLine = newestGroup
+    ? cleanText(newestGroup.title)
+    : 'No open payroll changes';
+
+  const tiles: {
+    id: SourceId;
+    name: string;
+    value: string;
+    tone: Tone;
+    line: string;
+    url: string;
+  }[] = [
+    {
+      id: 'olympus',
+      name: 'Olympus',
+      value: olympusAvailable ? String(olympusCounts.prod) : '–',
+      tone: olympusTone,
+      line: olympusLine,
+      url: olympusUrl,
+    },
+    {
+      id: 'argus',
+      name: 'Argus',
+      value: String(awaitingCount),
+      tone: argusTone,
+      line: argusLine,
+      url: 'http://127.0.0.1:9735/',
+    },
+    {
+      id: 'hera',
+      name: 'Hera',
+      value: heraAvailable ? String(heraStuck + heraGaps) : '–',
+      tone: heraTone,
+      line: heraLine,
+      url: 'http://127.0.0.1:6006/',
+    },
+  ];
+  const tileUnit: Record<SourceId, string> = {
+    olympus: 'PROD',
+    argus: 'review',
+    hera: 'open',
+  };
+
   return (
     <section class="screen" aria-label="Home">
-      <div class="home-board">
-        <section class="home-sources" aria-label="Status at a glance">
-          <article class="src-card" aria-labelledby="olympus-h">
-            <div class="src-head">
-              <h2 class="src-name" id="olympus-h">Olympus</h2>
-              {olympusAvailable && (
-                <span class="src-chip">
-                  <b>{olympusUnacked}</b> unacked
-                </span>
-              )}
+      <div class={'home-board' + (focus ? ' has-focus' : '')}>
+        <section class="pulse-row" aria-label="Status at a glance">
+          {tiles.map((tile) => (
+            <div
+              key={tile.id}
+              class={
+                'pulse pulse--' + tile.tone + (focus === tile.id ? ' is-selected' : '')
+              }
+            >
               <button
                 type="button"
-                class="btn-consistent"
-                onClick={() => openExternal(olympusUrl)}
-                aria-label="Open Olympus"
-                title="Open Olympus"
+                class="pulse__main"
+                aria-pressed={focus === tile.id}
+                aria-label={`${tile.name}: ${tile.value} ${tileUnit[tile.id]}. ${tile.line}`}
+                onClick={() => toggle(tile.id)}
               >
-                Open <span class="btn-consistent__arrow" aria-hidden="true">↗</span>
+                <span class="pulse__value mono">{tile.value}</span>
+                <span class="pulse__text">
+                  <span class="pulse__name">
+                    {tile.name} <i>{tileUnit[tile.id]}</i>
+                  </span>
+                  <span class="pulse__line">{tile.line}</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                class="pulse__open"
+                onClick={() => openExternal(tile.url)}
+                aria-label={`Open ${tile.name}`}
+                title={`Open ${tile.name}`}
+              >
+                ↗
               </button>
             </div>
+          ))}
+        </section>
 
-            {olympusStatus === null ? (
-              <div class="src-empty">Checking…</div>
-            ) : !olympusAvailable ? (
-              <div class="src-empty" title={olympusStatus.error}>
-                Olympus unavailable
-              </div>
-            ) : (
+        {focus && (
+          <section class={'focus-region focus-region--' + focus} aria-label="Detail">
+            {focus === 'olympus' && (
               <>
-                <p class="src-counts">
-                  <span class="src-counts__prod">
-                    PROD payroll unacked <b>{olympusCounts.prod}</b>
-                  </span>
-                  <span class="src-counts__sep" aria-hidden="true">·</span>
-                  <span>
-                    UAT <b>{olympusCounts.uat}</b>
-                  </span>
-                  <span class="src-counts__sep" aria-hidden="true">·</span>
-                  <span>
-                    REL <b>{olympusCounts.rel}</b>
-                  </span>
-                </p>
-
-                <ul class="src-errors">
-                  {prodErrors.length === 0 ? (
-                    <li class="src-empty src-empty--inline">No unacked PROD payroll errors</li>
-                  ) : (
-                    prodErrors.map((issue) => {
-                      const relative = issue.last_seen
-                        ? formatRelativeTime(issue.last_seen)
-                        : '—';
-                      return (
-                        <li class="err-row" key={issue.issue_key}>
-                          <div class="err-row__main">
-                            <p class="err-row__type">
-                              <span>{issue.exception_type || 'Error'}</span>
-                              <span class="err-row__time">{relative}</span>
-                            </p>
-                            <p
-                              class="err-row__detail"
-                              title={[issue.endpoint, issue.culprit].filter(Boolean).join(' · ')}
-                            >
-                              {issue.endpoint || issue.exception_value || '—'}
-                              {issue.culprit ? ` · ${issue.culprit}` : ''}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            class="ack-btn"
-                            onClick={onAckOlympus}
-                            aria-label={`Acknowledge ${issue.exception_type} on ${issue.endpoint}`}
-                          >
-                            Ack
-                          </button>
-                        </li>
-                      );
-                    })
-                  )}
-                </ul>
-
-                <div class="src-foot">
-                  <p class="src-note">new PROD payroll arrival = one chime</p>
+                <div class="focus-head">
+                  <h2>Olympus · PROD payroll</h2>
+                  {olympusSecondary && <span class="focus-sub">{olympusSecondary}</span>}
                   <button
                     type="button"
-                    class="ack-btn"
+                    class="ack-btn focus-head__act"
                     onClick={onAckOlympus}
                     disabled={olympusUnacked === 0}
-                    aria-label="Ack all Olympus payroll errors"
+                    aria-label="Acknowledge all Olympus payroll errors"
                   >
                     Ack all
                   </button>
                 </div>
-              </>
-            )}
-          </article>
-
-          <article class="src-card" aria-labelledby="argus-h">
-            <div class="src-head">
-              <h2 class="src-name" id="argus-h">Argus</h2>
-              <span class="src-chip src-chip--amber">
-                <b>{awaitingCount}</b> awaiting review
-              </span>
-              <button
-                type="button"
-                class="btn-consistent"
-                onClick={() => openExternal('http://127.0.0.1:9735/')}
-                aria-label="Open Argus"
-                title="Open Argus"
-              >
-                Open <span class="btn-consistent__arrow" aria-hidden="true">↗</span>
-              </button>
-            </div>
-
-            <ul class="argus-list">
-              {payrollGroups.length === 0 ? (
-                <li class="src-empty">No Argus changes</li>
-              ) : (
-                payrollGroups.map((group) => {
-                  const primary = group.primary;
-                  const reviewed = isReviewed(primary);
-                  const updated = updateTime(primary.updated_on, primary.created_at);
-                  const author = primary.author || groupAuthors(group).join(', ');
-                  const files = primary.file_count;
-                  const base = primary.destination_branch || 'main';
-                  const stateText = reviewed
-                    ? primary.findings_count != null
-                      ? `reviewed · ${primary.findings_count} ${
-                          primary.findings_count === 1 ? 'finding' : 'findings'
-                        }`
-                      : 'reviewed'
-                    : `awaiting review · ${formatRelativeTime(updated)}`;
-                  return (
-                    <li
-                      class={'pr-row' + (reviewed ? ' pr-row--seen' : '')}
-                      key={group.key}
-                    >
-                      <div class="pr-row__text">
-                        <p class="pr-row__title">
-                          <span>{cleanText(group.title)}</span>
-                          <span class="pr-row__num">#{primary.pr_id}</span>
-                        </p>
-                        <p class="pr-row__meta">
-                          {cleanText(author)} · {files} files → {base}
-                        </p>
-                        <p class="pr-row__state">
-                          {reviewed && (
-                            <span class="pr-row__check" aria-hidden="true">✓</span>
-                          )}
-                          {stateText}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        class="pr-open"
-                        onClick={() => onOpenPullRequest(primary)}
-                        aria-label={`Open PR ${primary.pr_id}, ${cleanText(group.title)}`}
-                      >
-                        Open PR
-                      </button>
+                <ul class="focus-list">
+                  {!olympusAvailable ? (
+                    <li class="src-empty" title={olympusStatus?.error}>
+                      Olympus unavailable
                     </li>
-                  );
-                })
-              )}
-            </ul>
-          </article>
-
-          <article class="src-card" aria-labelledby="hera-h">
-            <div class="src-head">
-              <h2 class="src-name" id="hera-h">Hera</h2>
-              {heraAvailable && (
-                <span class="src-chip">
-                  <b>{heraOpen}</b> open
-                </span>
-              )}
-              <button
-                type="button"
-                class="btn-consistent"
-                onClick={() => openExternal('http://127.0.0.1:6006/')}
-                aria-label="Open Hera"
-                title="Open Hera"
-              >
-                Open <span class="btn-consistent__arrow" aria-hidden="true">↗</span>
-              </button>
-            </div>
-
-            {heraStatus === null ? (
-              <div class="src-empty">Checking…</div>
-            ) : !heraAvailable ? (
-              <div class="src-empty" title={heraStatus.error}>
-                Hera unavailable
-              </div>
-            ) : (
-              <>
-                <div class="sprint-block">
-                  <p class="sprint-line">
-                    <span>
-                      {heraStatus.sprintName || 'Sprint'}
-                      {heraTotal > 0 ? ` · day ${heraDay}/${heraTotal}` : ''}
-                    </span>
-                    {heraTotal > 0 && (
-                      <span class="sprint-pct mono">{heraPct}%</span>
-                    )}
-                  </p>
-                  <div
-                    class="progress"
-                    role="img"
-                    aria-label={`${heraStatus.sprintName || 'Sprint'} is ${heraPct} percent elapsed, day ${heraDay} of ${heraTotal}`}
-                  >
-                    <span style={{ width: `${heraPct}%` }} />
-                  </div>
-                </div>
-
-                <ul class="hera-metrics">
-                  <li class="hera-metric">
-                    <span class="hera-metric__label">Stuck</span>
-                    <span class="hera-metric__value">{heraStatus.stuckCount}</span>
-                  </li>
-                  <li class="hera-metric">
-                    <span class="hera-metric__label">Handoff gaps</span>
-                    <span class="hera-metric__value">{heraStatus.handoffGaps}</span>
-                  </li>
-                  {idleTickets.length === 0 ? (
-                    <li class="hera-metric">
-                      <span class="hera-metric__label">Idle</span>
-                      <span class="hera-metric__value">0</span>
-                    </li>
+                  ) : prodErrors.length === 0 ? (
+                    <li class="src-empty">No unacked PROD payroll errors</li>
                   ) : (
-                    idleTickets.map((ticket, index) => (
-                      <li
-                        class="hera-metric"
-                        key={`${ticket.key}-${index}`}
-                        aria-label={`Idle ${ticket.key}, ${ticket.idleDays} days in ${ticket.state}`}
-                      >
-                        <span class="hera-metric__label">
-                          {index === 0 ? 'Idle' : ''}
-                        </span>
-                        <span class="hera-metric__ticket">{ticket.key}</span>
-                        <span class="hera-metric__note">
-                          {ticket.idleDays}d in {ticket.state}
-                        </span>
+                    prodErrors.map((issue) => (
+                      <li class="err-row" key={issue.issue_key}>
+                        <div class="err-row__main">
+                          <p class="err-row__type">
+                            <span>{issue.exception_type || 'Error'}</span>
+                            <span class="err-row__time">
+                              {issue.last_seen ? formatRelativeTime(issue.last_seen) : '—'}
+                            </span>
+                          </p>
+                          <p
+                            class="err-row__detail"
+                            title={[issue.endpoint, issue.culprit].filter(Boolean).join(' · ')}
+                          >
+                            {issue.endpoint || issue.exception_value || '—'}
+                            {issue.culprit ? ` · ${issue.culprit}` : ''}
+                          </p>
+                        </div>
                       </li>
                     ))
                   )}
                 </ul>
               </>
             )}
-          </article>
-        </section>
+
+            {focus === 'argus' && (
+              <>
+                <div class="focus-head">
+                  <h2>Argus · open payroll PRs</h2>
+                  <span class="focus-sub">{awaitingCount} awaiting review</span>
+                </div>
+                <ul class="focus-list">
+                  {payrollGroups.length === 0 ? (
+                    <li class="src-empty">No Argus changes</li>
+                  ) : (
+                    payrollGroups.map((group) => {
+                      const primary = group.primary;
+                      const reviewed = isReviewed(primary);
+                      const updated = updateTime(primary.updated_on, primary.created_at);
+                      const author = primary.author || groupAuthors(group).join(', ');
+                      const stateText = reviewed
+                        ? primary.findings_count != null
+                          ? `reviewed · ${primary.findings_count} ${
+                              primary.findings_count === 1 ? 'finding' : 'findings'
+                            }`
+                          : 'reviewed'
+                        : `awaiting · ${formatRelativeTime(updated)}`;
+                      return (
+                        <li key={group.key}>
+                          <button
+                            type="button"
+                            class={'pr-row' + (reviewed ? ' pr-row--seen' : '')}
+                            onClick={() => onOpenPullRequest(primary)}
+                            aria-label={`Open PR ${primary.pr_id}, ${cleanText(group.title)}`}
+                          >
+                            <span class="pr-row__text">
+                              <span class="pr-row__title">
+                                <span>{cleanText(group.title)}</span>
+                                <span class="pr-row__num">#{primary.pr_id}</span>
+                              </span>
+                              <span class="pr-row__meta">
+                                {reviewed && <span class="pr-row__check" aria-hidden="true">✓ </span>}
+                                {cleanText(author)} · {stateText}
+                              </span>
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })
+                  )}
+                </ul>
+              </>
+            )}
+
+            {focus === 'hera' && (
+              <>
+                <div class="focus-head">
+                  <h2>Hera · {heraStatus?.sprintName || 'Sprint'}</h2>
+                  {heraTotal > 0 && (
+                    <span class="focus-sub mono">
+                      day {heraDay}/{heraTotal} · {heraPct}%
+                    </span>
+                  )}
+                </div>
+                {!heraAvailable ? (
+                  <ul class="focus-list">
+                    <li class="src-empty" title={heraStatus?.error}>
+                      Hera unavailable
+                    </li>
+                  </ul>
+                ) : (
+                  <>
+                    {heraTotal > 0 && (
+                      <div
+                        class="progress"
+                        role="img"
+                        aria-label={`Sprint is ${heraPct} percent elapsed, day ${heraDay} of ${heraTotal}`}
+                      >
+                        <span style={{ width: `${heraPct}%` }} />
+                      </div>
+                    )}
+                    <ul class="focus-list">
+                      {idleTickets.length === 0 ? (
+                        <li class="src-empty">No idle tickets</li>
+                      ) : (
+                        idleTickets.map((ticket, index) => (
+                          <li
+                            class="hera-metric"
+                            key={`${ticket.key}-${index}`}
+                            aria-label={`Idle ${ticket.key}, ${ticket.idleDays} days in ${ticket.state}`}
+                          >
+                            <span class="hera-metric__ticket">{ticket.key}</span>
+                            <span class="hera-metric__note">
+                              {ticket.idleDays}d in {ticket.state}
+                            </span>
+                          </li>
+                        ))
+                      )}
+                    </ul>
+                  </>
+                )}
+              </>
+            )}
+          </section>
+        )}
 
         <div class="home-split">
           <section
