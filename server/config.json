@@ -3,7 +3,8 @@
     "enabled": true,
     "url": "http://127.0.0.1:9733",
     "intervalSeconds": 60,
-    "range": "24h"
+    "range": "24h",
+    "env": "prod,uat"
   },
   "argus": {
     "enabled": true,

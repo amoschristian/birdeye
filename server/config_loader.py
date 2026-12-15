@@ -36,6 +36,7 @@ class OlympusConfig:
     url: str = "http://127.0.0.1:9733"
     intervalSeconds: int = 60
     range: str = "24h"
+    env: str = "prod,uat"  # comma-separated; Olympus splits it server-side
 
 
 @dataclass
@@ -82,6 +83,7 @@ class Config:
                 url=olympus.get("url", "http://127.0.0.1:9733"),
                 intervalSeconds=int(olympus.get("intervalSeconds", 60)),
                 range=olympus.get("range", "24h"),
+                env=olympus.get("env", "prod,uat"),
             )
 
         apps_raw = raw.get("apps", {})

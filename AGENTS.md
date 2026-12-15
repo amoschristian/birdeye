@@ -340,17 +340,26 @@ in `~/dev/hre-olympus`) owns IMAP ingest, Django/Sentry parsing, issue grouping,
 resolutions and its own Errors screen.
 
 - `server/olympus_client.py` polls
-  `GET {url}/api/issues?range=24h&payroll=only&resolution=active&env=prod` every
-  60s (config `olympus` in `server/config.json`: `enabled`, `url`,
-  `intervalSeconds`, `range` — default `24h`). The HTTP call runs off the
-  request path with a 5s timeout and never raises out of the poll loop.
+  `GET {url}/api/issues?range=24h&payroll=only&resolution=active&env=prod,uat`
+  every 60s (config `olympus` in `server/config.json`: `enabled`, `url`,
+  `intervalSeconds`, `range` — default `24h`, `env` — default `prod,uat`). The
+  HTTP call runs off the request path with a 5s timeout and never raises out of
+  the poll loop.
+- Scope is prod **and** UAT: a payroll error seen only on UAT is still a payroll
+  error, and `env=prod` alone is why the widget once read "No payroll errors"
+  while Olympus held an active UAT issue. `REL` is deliberately excluded — its
+  background-task noise is not a payroll signal. Olympus splits the `env` value
+  on commas server-side.
 - The payload is one `olympus_status` message: `available`, `url`, `range`,
   `issues`, `occurrences`, `events`, `by_severity`, `unacked_issues`,
   `unacked_occurrences`, `top_issue` (endpoint, exception type, severity,
-  occurrences, last_seen), `last_seen`, `checked_at`, `error`. `range` echoes
-  the configured window (e.g. `24h`) so the widget labels its counts with the
-  same span it polled. `unacked_*` count only issues whose `issue_key` is not in
-  the ack table; `top_issue` prefers the first unacked issue.
+  occurrences, last_seen, environments), `last_seen`, `checked_at`, `error`.
+  `range` echoes the configured window (e.g. `24h`) so the widget labels its
+  counts with the same span it polled. `top_issue.environments` is echoed into
+  the widget's detail and aria label (e.g. `TypeError — /web-index · UAT`), so a
+  UAT-only alert is not read as prod. `unacked_*` count only issues whose
+  `issue_key` is not in the ack table; `top_issue` prefers the first unacked
+  issue.
   `available` is true only for an HTTP 200 with parseable JSON; any failure
   becomes `available:false` plus the error text, so the widget goes muted
   instead of showing a stale count.

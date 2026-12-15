@@ -269,6 +269,8 @@ export interface OlympusTopIssue {
   severity: string;
   occurrences: number;
   last_seen: number;
+  /** Environments Olympus saw the issue in, e.g. ["uat"]. */
+  environments: string[];
 }
 
 /** Compact status polled from Olympus; `available` is false when it is down. */

@@ -98,7 +98,7 @@ class OlympusClient:
             "range": cfg.range,
             "payroll": "only",
             "resolution": "active",
-            "env": "prod",
+            "env": getattr(cfg, "env", "prod,uat"),
         }
         try:
             async with httpx.AsyncClient(
@@ -154,6 +154,7 @@ class OlympusClient:
                     "severity": top.get("severity", ""),
                     "occurrences": int(top.get("total") or 0),
                     "last_seen": top.get("last_seen"),
+                    "environments": top.get("environments") or [],
                 }
                 if top is not None
                 else None

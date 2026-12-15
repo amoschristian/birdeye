@@ -5,6 +5,14 @@ interface Props {
   onAck: () => void;
 }
 
+/** `["uat"]` → `"UAT"`; empty when Olympus reported no environment. */
+function envLabel(environments: string[] | undefined): string {
+  return (environments ?? [])
+    .filter(Boolean)
+    .map((environment) => environment.toUpperCase())
+    .join(', ');
+}
+
 /** One compact strip on Home: calm when Olympus is clear, flashing on new errors.
  *  The whole strip is the acknowledge target — it never opens Olympus. */
 export function OlympusWidget({ status, onAck }: Props) {
@@ -29,24 +37,27 @@ export function OlympusWidget({ status, onAck }: Props) {
 
   if (alert && status) {
     const span = status.range || '24h';
+    const env = envLabel(status.top_issue?.environments);
     title = '⚠ Payroll errors';
     main = `${status.unacked_occurrences} new occurrences · ${span}`;
     detail = status.top_issue
-      ? `${status.top_issue.exception_type} — ${status.top_issue.endpoint}`
+      ? `${status.top_issue.exception_type} — ${status.top_issue.endpoint}${env ? ` · ${env}` : ''}`
       : '';
     label = `Olympus, ${unacked} new payroll error${unacked === 1 ? '' : 's'}, `
       + `${status.unacked_occurrences} occurrences`
-      + (status.top_issue ? `, ${status.top_issue.exception_type} at ${status.top_issue.endpoint}` : '')
+      + (status.top_issue ? `, ${status.top_issue.exception_type} at ${status.top_issue.endpoint}${env ? ` on ${env}` : ''}` : '')
       + '. Tap to acknowledge';
   } else if (acked && status) {
     // Acknowledged errors stay on the strip: acknowledging stops the flashing,
     // it does not clear the errors.
+    const env = envLabel(status.top_issue?.environments);
     title = 'Payroll errors';
     main = `${issues} known · acknowledged`;
     detail = status.top_issue
-      ? `${status.top_issue.exception_type} — ${status.top_issue.endpoint} · All seen`
+      ? `${status.top_issue.exception_type} — ${status.top_issue.endpoint}${env ? ` · ${env}` : ''} · All seen`
       : 'All seen';
-    label = `Olympus, ${issues} payroll error${issues === 1 ? '' : 's'} acknowledged`;
+    label = `Olympus, ${issues} payroll error${issues === 1 ? '' : 's'} acknowledged`
+      + (env ? ` on ${env}` : '');
   } else if (ok) {
     main = 'No payroll errors';
     detail = 'All quiet';
