@@ -43,6 +43,11 @@ def normalize_conversation(value) -> str:
     return " ".join(text.split()).lower()
 
 
+def conversation_key(value) -> str:
+    """Match key shared by the queue and the sidebar: DMs appear as '@name' or 'name'."""
+    return normalize_conversation(value).lstrip("#@").strip()
+
+
 def snippet_hash(snippet) -> str:
     return hashlib.sha1(str(snippet or "").encode("utf-8")).hexdigest()
 
@@ -785,6 +790,78 @@ class Database:
         except sqlite3.Error as e:
             logger.error(f"mark_chat_events_read failed: {e}")
             return 0
+
+    def mark_chat_events_read_app(self, app_id: str) -> int:
+        """Mark every queued event for one app read (channel ✓); returns rows updated."""
+        if not self._usable:
+            return 0
+        try:
+            conn = self._connect()
+            cur = conn.execute(
+                "UPDATE chat_events SET read_at=? WHERE app_id=? AND read_at IS NULL",
+                (time.time(), app_id),
+            )
+            conn.commit()
+            return cur.rowcount
+        except sqlite3.Error as e:
+            logger.error(f"mark_chat_events_read_app failed: {e}")
+            return 0
+
+    def mark_chat_events_read_seen(
+        self, app_id: str, seen_at: float, still_unread: set[str]
+    ) -> int:
+        """Mark events received before `seen_at` read when a fresh snapshot no
+        longer lists their conversation as unread (the sidebar only lists unread
+        conversations). `still_unread` holds conversation_key values."""
+        if not self._usable:
+            return 0
+        try:
+            conn = self._connect()
+            rows = conn.execute(
+                "SELECT id, conversation FROM chat_events "
+                "WHERE app_id=? AND read_at IS NULL AND received_at<=?",
+                (app_id, seen_at),
+            ).fetchall()
+            ids = [
+                row["id"]
+                for row in rows
+                if conversation_key(row["conversation"]) not in still_unread
+            ]
+            if not ids:
+                return 0
+            placeholders = ",".join("?" for _ in ids)
+            cur = conn.execute(
+                f"UPDATE chat_events SET read_at=? WHERE id IN ({placeholders})",
+                [time.time(), *ids],
+            )
+            conn.commit()
+            return cur.rowcount
+        except sqlite3.Error as e:
+            logger.error(f"mark_chat_events_read_seen failed: {e}")
+            return 0
+
+    def unread_chat_events_by_conversation(self, app_id: str) -> dict[str, tuple[str, int]]:
+        """{conversation_key: (raw name, unread queued events)}."""
+        if not self._usable:
+            return {}
+        try:
+            conn = self._connect()
+            rows = conn.execute(
+                "SELECT conversation, COUNT(*) AS cnt FROM chat_events "
+                "WHERE app_id=? AND read_at IS NULL GROUP BY conversation",
+                (app_id,),
+            ).fetchall()
+            counts: dict[str, tuple[str, int]] = {}
+            for row in rows:
+                key = conversation_key(row["conversation"])
+                if not key:
+                    continue
+                raw, total = counts.get(key, (row["conversation"], 0))
+                counts[key] = (raw, total + row["cnt"])
+            return counts
+        except sqlite3.Error as e:
+            logger.error(f"unread_chat_events_by_conversation failed: {e}")
+            return {}
 
     # ── Payroll changes ───────────────────────────────────────────
 

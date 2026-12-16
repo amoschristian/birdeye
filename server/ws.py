@@ -2,13 +2,14 @@ import asyncio
 import hashlib
 import json
 import logging
+import time
 from datetime import datetime, timedelta
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 import room_scope
 import state
 import wm
-from db import db, extension_chat_event_key
+from db import db, conversation_key, extension_chat_event_key
 from config_loader import config
 from monitor import system_monitor
 from spotify import spotify_listener
@@ -69,21 +70,33 @@ def compute_unread() -> dict:
         fresh = state.fresh_chat_tabs(app_id) if app.type == "browser" else []
         if fresh:
             tab = max(fresh, key=lambda t: t.chat_updated_at or 0)
-            total = state.snapshot_unread(tab)
-            noise_total = 0
+            # Per conversation: the queued unread events, floored by the snapshot
+            # (the snapshot still counts messages from before the extension baseline).
+            per_conversation: dict[str, tuple[str, int]] = {}
             for conversation in tab.conversations:
+                name = str(conversation.get("name") or "").strip()
                 unread = conversation.get("unread")
-                if (
-                    isinstance(unread, bool)
-                    or not isinstance(unread, int)
-                    or unread <= 0
-                ):
+                if not name or isinstance(unread, bool) or not isinstance(unread, int):
                     continue
-                group = room_scope.room_group(app, str(conversation.get("name") or ""))
+                key = conversation_key(name)
+                raw, count = per_conversation.get(key, (name, 0))
+                per_conversation[key] = (raw, max(count, unread))
+            for key, (raw, queued) in db.unread_chat_events_by_conversation(app_id).items():
+                raw_prev, count = per_conversation.get(key, (raw, 0))
+                per_conversation[key] = (raw_prev, max(count, queued))
+            total = 0
+            noise_total = 0
+            for raw, count in per_conversation.values():
+                if count <= 0:
+                    continue
+                total += count
+                group = room_scope.room_group(app, raw)
                 if group:
                     key = f"{app_id}:{group.get('key', '')}"
-                    unread_by_room[key] = unread_by_room.get(key, 0) + unread
-                    noise_total += unread
+                    unread_by_room[key] = unread_by_room.get(key, 0) + count
+                    noise_total += count
+            # The title count is Discord's own number; never report fewer than it.
+            total = max(total, state.snapshot_unread(tab))
             unread_by_app[app_id] = total
             primary_unread_by_app[app_id] = max(0, total - noise_total)
         else:
@@ -384,12 +397,32 @@ async def ws_extension(websocket: WebSocket):
                 if app_cfg is None or app_cfg.type != "browser":
                     continue
                 data["appName"] = app_cfg.name
+                seen_at = time.time()
                 state.update_chat_state(data)
+                # A conversation the browser shows as read has been read: clear its queued events.
+                # Sidebar lists only unread conversations; an empty list while the
+                # title says unread means a failed parse, so clear nothing.
+                unread_names = {
+                    conversation_key(c.get("name"))
+                    for c in data.get("conversations") or []
+                    if isinstance(c, dict)
+                    and c.get("name")
+                    and isinstance(c.get("unread"), int)
+                    and not isinstance(c.get("unread"), bool)
+                    and c.get("unread") > 0
+                }
+                title_unread = data.get("unreadTitle")
+                parse_ok = bool(unread_names) or not title_unread
+                cleared = (
+                    db.mark_chat_events_read_seen(app_cfg.id, seen_at, unread_names)
+                    if parse_ok
+                    else 0
+                )
                 created = _ingest_chat_snippets(app_cfg, data)
                 for notification in created:
                     await broadcast_notification(notification)
                     jev.start(notification, app_cfg)
-                if created:
+                if created or cleared:
                     await broadcast_state()
                 else:
                     await broadcast_tabs()
@@ -515,6 +548,11 @@ async def ws_dashboard(websocket: WebSocket):
             elif action == "clear_read":
                 count = db.clear_read()
                 if count > 0:
+                    await broadcast_state()
+
+            elif action == "chat_mark_app_read":
+                app_id = data.get("appId", "")
+                if app_id and db.mark_chat_events_read_app(app_id) > 0:
                     await broadcast_state()
 
             elif action == "chat_mark_read":

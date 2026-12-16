@@ -2733,10 +2733,11 @@
     min-height: 0;
   }
 
+  /* min-height auto: a row must never be shorter than its two-line snippet, or the text is clipped. */
   .chat-channels > li {
     display: flex;
     flex: 1 1 0;
-    min-height: 0;
+    min-height: auto;
     min-width: 0;
   }
 

@@ -161,6 +161,11 @@ export interface ClientMarkAllReadAction {
   scope?: string;
 }
 
+export interface ClientChatMarkAppReadAction {
+  action: 'chat_mark_app_read';
+  appId: string;
+}
+
 export interface ClientChatMarkReadAction {
   action: 'chat_mark_read';
   appId: string;
@@ -173,7 +178,7 @@ export interface ServerWorkspaceAckMessage {
   success: boolean;
 }
 
-export type ClientMessage = ClientFocusAction | ClientMarkReadAction | ClientNotificationDeleteAction | ClientClearReadAction | ClientMarkAllReadAction | ClientChatMarkReadAction | ClientSwitchWorkspaceAction | ClientSpotifyAction | ClientPayrollOpenAction | ClientOlympusAckAction;
+export type ClientMessage = ClientFocusAction | ClientMarkReadAction | ClientNotificationDeleteAction | ClientClearReadAction | ClientMarkAllReadAction | ClientChatMarkReadAction | ClientChatMarkAppReadAction | ClientSwitchWorkspaceAction | ClientSpotifyAction | ClientPayrollOpenAction | ClientOlympusAckAction;
 
 // ── Monitor types ─────────────────────────────────────────────────
 

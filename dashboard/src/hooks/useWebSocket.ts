@@ -31,6 +31,7 @@ interface UseWebSocketReturn {
   markAllRead: (appId?: string, scope?: string | null) => void;
   clearRead: () => void;
   chatMarkRead: (appId: string, conversation: string) => void;
+  chatMarkAppRead: (appId: string) => void;
   focusApp: (appId: string, notifId?: number, conversation?: string) => Promise<boolean>;
   spotifyCommand: (command: SpotifyCommand) => void;
   switchWorkspace: () => void;
@@ -333,6 +334,11 @@ export function useWebSocket(host: string): UseWebSocketReturn {
     sendMessage({ action: 'chat_mark_read', appId, conversation: target });
   }, [sendMessage, isOpen]);
 
+  const chatMarkAppRead = useCallback((appId: string) => {
+    if (!isOpen() || !appId) return;
+    sendMessage({ action: 'chat_mark_app_read', appId });
+  }, [sendMessage, isOpen]);
+
   const switchWorkspace = useCallback(() => {
     sendMessage({ action: 'switch_workspace', next: true });
   }, [sendMessage]);
@@ -375,5 +381,5 @@ export function useWebSocket(host: string): UseWebSocketReturn {
     sendMessage({ action: 'olympus_ack' });
   }, [sendMessage]);
 
-  return { apps, tabs, notifications, chatEvents, payrollChanges, monitorData, spotifyData, calendarEvents, connected, unreadCounts, soundMuted, manualSoundMuted, toggleSoundMuted, setEventSoundMuted, markRead, deleteNotification, markAllRead, clearRead, chatMarkRead, focusApp, spotifyCommand, switchWorkspace, goToWorkspace, openPayroll, olympusStatus, heraStatus, ackOlympus };
+  return { apps, tabs, notifications, chatEvents, payrollChanges, monitorData, spotifyData, calendarEvents, connected, unreadCounts, soundMuted, manualSoundMuted, toggleSoundMuted, setEventSoundMuted, markRead, deleteNotification, markAllRead, clearRead, chatMarkRead, chatMarkAppRead, focusApp, spotifyCommand, switchWorkspace, goToWorkspace, openPayroll, olympusStatus, heraStatus, ackOlympus };
 }

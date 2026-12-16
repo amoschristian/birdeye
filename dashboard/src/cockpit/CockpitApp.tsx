@@ -56,6 +56,7 @@ export function CockpitApp() {
     markRead,
     markAllRead,
     chatMarkRead,
+    chatMarkAppRead,
     focusApp,
     goToWorkspace,
     openPayroll,
@@ -178,6 +179,7 @@ export function CockpitApp() {
   };
 
   const handleMarkChannelRead = (appId: string, notification?: Notification | null) => {
+    chatMarkAppRead(appId);
     if (notification) {
       const count = markConversationRead(notification);
       showToast(count > 1 ? `${count} messages marked read` : 'Marked read');
