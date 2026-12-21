@@ -355,10 +355,22 @@
 
   function parseMessageNode(node) {
     if (!node || node.nodeType !== 1) return null;
+    // A reply message embeds the quoted text ahead of the author's own
+    // content; taking the first content node attributed the quote to the
+    // replier. Prefer a content node outside any reply container, and
+    // strip reply descendants from the extracted text either way.
+    const candidates = [
+      ...node.querySelectorAll('[id^="message-content-"], [class*="messageContent"]'),
+    ];
     const contentNode =
-      node.querySelector('[id^="message-content-"]') ||
-      node.querySelector('[class*="messageContent"]');
-    const snippet = cleanText(contentNode?.innerText || contentNode?.textContent || '');
+      candidates.find((el) => !el.closest('[class*="reply" i]')) || candidates[0] || null;
+    let rawText = '';
+    if (contentNode) {
+      const clone = contentNode.cloneNode(true);
+      clone.querySelectorAll('[class*="reply" i]').forEach((el) => el.remove());
+      rawText = clone.innerText || clone.textContent || '';
+    }
+    const snippet = cleanText(rawText);
     if (!snippet) return null;
     const senderNode =
       node.querySelector('[id^="message-username-"]') ||
