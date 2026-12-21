@@ -8,7 +8,7 @@ Attention center for a 7-inch secondary touchscreen — Chrome extension (MV3) +
                          ┌── D-Bus (native apps: Telegram, etc.)
                          ▼
 Chrome Extension MV3 ──WebSocket──► FastAPI ◄──WebSocket── Preact Dashboard
-     │                              port 9732                    (Vite + Tailwind v4)
+     │                              port 9732                    (Vite + Preact)
      │                              in-memory tab state
      │                              SQLite notifications (7-day read retention; unread kept)
      │                              SQLite chat_events (persisted chat event queue)
@@ -20,7 +20,7 @@ Chrome Extension MV3 ──WebSocket──► FastAPI ◄──WebSocket── P
      │                              serves dashboard/dist/
 ```
 
-Server binds `0.0.0.0:9732`. Dashboard at `http://<ip>:9732` on LAN (1024×600 touchscreen target).
+The systemd unit binds `127.0.0.1:9732` (loopback; the panel browser runs on this machine). Dashboard at `http://127.0.0.1:9732` (1024×600 touchscreen target).
 
 ## Design system
 
@@ -74,7 +74,7 @@ There are **no tests, no linter, no CI**. Verification is manual.
 
 - **Preact, not React** — import `h` from `'preact'`, hooks from `'preact/hooks'`. JSX pragma is `h`, configured in tsconfig.json (`jsxImportSource: "preact"`).
 - **Pydantic v2** — use `.model_dump()`, not `.dict()`.
-- **Tailwind v4** — uses `@tailwindcss/vite` plugin. No `tailwind.config.js` needed.
+- **No Tailwind** — styling is hand-written `dashboard/src/cockpit/cockpit.css` (tokens in DESIGN.md). `dashboard/package.json` deps are Preact only; no sortablejs/lucide.
 - **Chrome MV3 service worker** — `importScripts()` paths are relative to `background.js`, not the extension root. `chrome.alarms` is used for keepalive (survives worker termination); `setInterval` is dead after worker kill.
 - **D-Bus threading** — `dbus-python` signal handlers run in a GLib thread, bridge to asyncio via `queue.Queue` → `asyncio.Queue`.
 - **State** — Tab states (including extension `chat_state` snapshots) are in-memory only (server restart loses them; extension replays snapshots on reconnect). Notifications (read rows pruned after 7 days, unread retained), the persisted chat-event queue (`chat_events`), and the mirrored payroll pull requests (Argus's open list) are persisted in SQLite.
@@ -107,41 +107,46 @@ server/
 ├── spotify.py             # SpotifyListener — MPRIS D-Bus track info + controls
 ├── cal_listener.py        # CalendarListener — D-Bus calendar event listener
 ├── notif_banner.py        # GNOME gsettings banner suppress/restore
+├── action_invoker.py      # GNOME Shell extension (extension/gnome-shell/) deep-link/close via D-Bus
+├── jev.py                 # OpenCode Go attention ranking (needs_me/urgency); legacy fallback in notif_importance.py
+├── notif_importance.py    # legacy DM/mention importance rule (Jev fallback)
+├── room_scope.py          # room-group (review/ci) resolution for summaries/conversations
 ├── argus_client.py        # polls Argus /api/prs, mirrors into payroll_changes
 ├── olympus_client.py      # polls Olympus /api/issues for active payroll errors
 ├── hera_client.py         # polls Hera sprint current/stale/handoff-gaps
-└── requirements.txt       # fastapi, uvicorn, websockets, dbus-python, psutil
+├── .env.example           # OPENCODE_API_KEY template (copy to .env, gitignored)
+└── requirements.txt       # fastapi, uvicorn, websockets, dbus-python, psutil, httpx
+
+extension/gnome-shell/     # birdeye-action-invoker GNOME Shell extension (D-Bus deep-link/close)
 
 dashboard/
 ├── public/
 │   ├── icons/             # app icons (discord.png, google-chat.png)
-│   └── sounds/            # place default.mp3 here
+│   ├── fonts/             # bundled Space Grotesk + JetBrains Mono woff2
+│   ├── sounds/            # default.mp3 chime
+│   └── sw.js, manifest.json  # PWA shell
 ├── src/
-│   ├── App.tsx            # main layout: status bar, channel sidebar, telemetry feed, DO FIRST panel, bottom bar
-│   ├── types.ts           # TabState, AppConfig, Notification, MonitorData, SpotifyState, CalendarEvent, PayrollChange
-│   ├── style.css          # marquee animation, custom scrollbar
+│   ├── main.tsx           # renders CockpitApp, imports fonts.css + cockpit.css
+│   ├── fonts.css          # @font-face for bundled fonts
+│   ├── types.ts           # TabState, AppConfig (incl. selfSenders), Notification, ChatEvent, MonitorData, SpotifyState, CalendarEvent, PayrollChange, Olympus/Hera status
 │   ├── hooks/
-│   │   ├── useWebSocket.ts  # state/apps/notifications/payroll/monitor/spotify/calendar + actions
+│   │   ├── useWebSocket.ts  # state/apps/notifications/chat_events/payroll/monitor/spotify/calendar + actions
 │   │   └── useSound.ts      # notification chime player
-│   ├── utils/
-│   │   └── groupKey.ts      # notification grouping by app + sender
-│   └── components/
-│       ├── AppButton.tsx        # channel selector button with unread badge
-│       ├── AppIcon.tsx          # app icon with image/emoji fallback
-│       ├── BottomBar.tsx        # Spotify strip + CPU/RAM gauges
-│       ├── CorgiBar.tsx         # pixel corgi patrol overlay above bottom bar
-│       ├── CalendarStrip.tsx    # upcoming event marquee ticker
-│       ├── Clock.tsx            # time (32px amber mono) + date
-│       ├── ConnectionStatus.tsx # solid indicator + ONLINE/NO SIGNAL label
-│       ├── NotificationCard.tsx # swipeable notification row with focus feedback
-│       ├── NotificationGroup.tsx # grouped notifications with expand/collapse
-│       └── (cockpit screens live in src/cockpit/components/, incl. HomeScreen + OlympusWidget)
-├── vite.config.ts         # proxies /ws and /api to localhost:9732
-└── package.json           # preact, vite, tailwindcss v4, sortablejs, lucide-preact
+│   ├── utils/             # groupKey, payrollGroups, rooms, conversations, appInbox, appVisuals, time
+│   └── cockpit/
+│       ├── CockpitApp.tsx     # console shell: StatusBar, screens, Strip, Dock, MediaDrawer, Toast
+│       ├── cockpit.css        # Iris Cockpit stylesheet (source of truth for DESIGN.md)
+│       ├── helpers.ts         # attention sorting, conversation unread, app lookup
+│       └── components/        # HomeScreen (pulse row + focus region + chat channels), TrafficScreen,
+│                              # RoomsScreen, CalendarScreen, PayrollScreen/PayrollDetailScreen, Dock,
+│                              # StatusBar, Strip, MediaDrawer, ScheduleMarquee, NotificationRow,
+│                              # ChannelIcon, SpotifyArt, Marquee, Pager, Toast; OlympusWidget is
+│                              # legacy/unused (Home pulse row superseded it)
+├── vite.config.ts         # Preact plugin only; proxies /ws and /api to localhost:9732
+└── package.json           # preact only (+ vite/typescript devDeps)
 
 DESIGN.md                  # Iris Cockpit design system — palette, typography, components, rules
 PRODUCT.md                 # product context — users, purpose, constraints, principles
-docs/                      # historical implementation plans (all fully implemented)
 ```
 
 ## Supported apps
@@ -159,27 +164,25 @@ appear in the calendar ticker strip instead.
 
 ## Dashboard layout
 
-The cockpit is a 1024×600 grid: status bar (64px), screens (1fr), dock (104px).
+The cockpit is a fixed 1024×600 grid (`cockpit.css` `.console`): status bar
+(56px), screens (1fr), bottom strip (56px: Spotify mini + CPU/RAM gauges,
+`Strip`). Media is a drawer opened from the strip, not a screen.
 
-```
-┌──────────────────────────────────────────────────────┐
-│ 14:22  CPU · RAM · DISK · NET        NEXT  13:00 Busy│ 64px status bar
-├───────────────────────────┬──────────────────────────┤
-│ DISCORD WORK              │ ● PAYROLL           4    │
-│   0 unread · All quiet    │  PRODUCT-7496 …          │
-│                           │──────────────────────────│
-│ GOOGLE CHAT               │ ⚠ PAYROLL ERRORS    2    │
-│   0 unread · All quiet    │  /payroll/… Attribute…   │
-├───────────────────────────┴──────────────────────────┤
-│ HOME  CI/CD  FLIGHT PLAN  PAYROLL  MEDIA             │ 104px dock
-└──────────────────────────────────────────────────────┘
-```
+Screens in `CockpitApp`: `home`, `traffic` (opened by tapping a Home chat
+card), `rooms`, `plan` (Flight plan/calendar), and `payroll` (+ ticket
+detail). Note: `Dock.tsx` (the nav that switched to rooms/plan/payroll) is
+currently **not rendered** — only its `Screen` type is imported, and
+`handleSelectScreen` is unused — so rooms/plan/payroll are unreachable from
+the UI until the dock is re-mounted or Home grows links to them. Home's
+pulse `↗` buttons open Argus/Olympus/Hera in a new browser tab instead.
 
-Home is the single-surface chat-first board: status bar carries WORK + clock,
-the today schedule marquee, chat-unseen badge and sound mute; the top half is
-three equal status columns (Olympus, Argus, Hera) and the bottom half is
-full-width chat channels. The dock keeps Home, Rooms, Flight plan, Argus, Media
-and Mute; Traffic/Todos screen code remains in the bundle but has no dock entry.
+Home is the single-surface board: status bar carries WORK + clock, next-event
+pill, chat-unseen badge and workspace button; a pulse row of three tiles
+(Olympus PROD count, Argus awaiting-review count, Hera open count) sits on
+top, with a detail/focus region below it that alert tiles auto-open (tap
+toggles any tile); full-width chat channel cards (Discord Work, Google Chat)
+fill the bottom. Colour semantics: ink = fine, warn = waiting on you,
+alert = act now, muted = source offline (see DESIGN.md).
 
 ## Provider system
 
@@ -192,7 +195,7 @@ Each platform is a provider object registered into `ProviderRegistry` (`id`, `na
 - `content/gchat.js` parses leading `(N)` (or `Notification - Chat` when no conversation counts), unread conversations from sidebar aria labels, and messages in `[role="main"]`.
 - Both send `{type:'chat_state', ...}` snapshots and `{type:'chat_events', ...}` batches to `background.js`. Background enriches `tabId`/`windowId`/`title` from `sender.tab`, caches the latest snapshot per tab, forwards both to the server, and replays cached snapshots every ~30s while the WS is open so server snapshots stay fresh even though content scripts only send snapshots on change. Event batches are forwarded once (not replayed); server dedupe makes retries safe.
 - MutationObservers watch head/title, sidebar list, message log/header — not `document.body`. A 15s safety scan exists but only sends on change. Event tracker also runs a 1s attach/route-change check.
-- Own-message tagging is best-effort (`mine:true` only when a cheap DOM marker exists; Discord/GChat builds frequently expose none, so own messages are usually queued like any other event and preview prefers non-mine events when both exist).
+- Own-message tagging is two-layer: content scripts set `mine:true` only when a cheap DOM marker exists (Discord/GChat builds frequently expose none), **and** the server forces `mine` when the sender matches the app's configured `selfSenders` (`config.json`, e.g. `amos.christian` / `Amos Christian`) — in `_ingest_chat_events`, and by skipping synthetic notification rows in `_ingest_chat_snippets`. Dashboard previews unconditionally skip `mine` events (falling back to snapshot/notification preview when everything recent is own).
 
 To add a browser app: add a provider to `providers.js` and register it in `background.js`, add a content script and `content_scripts` entry in `manifest.json`, and add the app to `server/config.json` (`type: "browser"`, icon, matchKeywords, group, roomGroups, sound). Browser apps are keyed by extension `chat_state`; D-Bus remains the fallback when no fresh snapshot exists.
 
@@ -207,7 +210,7 @@ Extension→Server messages: `{type, appId, appName, tabId, windowId, unread?, t
 - `type: 'remove'` — tab closed/navigated away
 - `type: 'ping'` — keepalive (every ~6s via chrome.alarms)
 
-`chat_state` unread semantics: title count is authoritative when fresh (<60s). If the title count is absent, the server sums conversation unread counts. `unreadByApp` is that total; `primaryUnreadByApp` subtracts conversations matching configured `roomGroups`; `unreadByRoom` carries per-room counts keyed `appId:key`. Dashboard cards use primary counts so noise rooms count toward Rooms, not the channel badge; fallback to notification-row counts when no server counts are present.
+`chat_state` unread semantics (`ws.compute_unread`): with a fresh (<60s) snapshot, per-conversation unread is `max(snapshot_conversation_unread, queued_unread_chat_events)` — the queue floors the snapshot (it also counts pre-baseline messages the snapshot still shows), and the total is floored by the title count (`snapshot_unread`, Discord's own number). Queued events are cleared server-side when a `chat_state` snapshot shows the conversation read (`mark_chat_events_read_seen`; an empty sidebar list while the title shows unread is a failed parse and clears nothing). `unreadByApp` is that total; `primaryUnreadByApp` subtracts conversations matching configured `roomGroups`; `unreadByRoom` carries per-room counts keyed `appId:key`. Without a fresh snapshot, counts fall back to unread notification rows (room-scoped split derived from the summary). Dashboard cards use primary counts so noise rooms count toward Rooms, not the channel badge.
 
 Server→Extension: `{type:'focus', tabId, windowId, appId}` — triggered by dashboard focus click.
 Server→Extension: `{type:'focus_or_open', appId:'olympus', url}` — activate an existing Olympus tab or create a window.
@@ -215,13 +218,15 @@ Extension→Server (ack): `{type:'focus_ack', tabId, success, title?, reason?}`
 
 ### Dashboard↔Server
 Dashboard→Server:
-- `{action:'focus', appId}` — focus browser tab or native window
-- `{action:'mark_read', id}` — mark notification as read
-- `{action:'mark_all_read', appId?}` — mark all unread as read (optionally per app)
+- `{action:'focus', appId, notifId?, conversation?}` — focus browser tab (extension, with optional conversation deep-link) or native window; `notifId` also triggers the GNOME action-invoker deep-link/close path
+- `{action:'mark_read', id}` — mark notification as read (also closes the GNOME notification)
+- `{action:'notification_delete', id}` — delete one notification row (also closes the GNOME notification; records a Jev `dismissed` label)
+- `{action:'mark_all_read', appId?, scope?}` — mark all unread as read; `scope:""` = primary view (no room group), a room key = that group only, omitted = legacy whole-app/all
 - `{action:'clear_read'}` — delete all read notifications
 - `{action:'chat_mark_read', appId, conversation}` — set `read_at=now` on queued chat_events for that app+conversation (sent after `focus_ack success:true` when the dashboard navigates)
-- `{action:'spotify', command:'play_pause'|'next'|'previous'}` — control Spotify
-- `{action:'switch_workspace', workspace}` — switch to numbered workspace
+- `{action:'chat_mark_app_read', appId}` — mark every queued chat_event for the app read
+- `{action:'spotify', command:'play_pause'|'next'|'previous'|'seek'|'shuffle'|'loop', position_ms?, value?}` — control Spotify
+- `{action:'switch_workspace', workspace}` or `{action:'switch_workspace', next:true}` — switch to numbered / next workspace
 - `{action:'payroll_open', url}` — open a pull request in the desktop browser (bitbucket.org URLs only)
 - `{action:'olympus_open'}` — open Olympus: the server supplies the URL from config and asks the extension to focus an existing tab or create a window. Retained server-side; the Home widget no longer sends it (its tap only acknowledges)
 - `{action:'olympus_ack'}` — acknowledge the payroll issues the server last polled as unacknowledged (no client keys)
@@ -231,6 +236,7 @@ Server→Dashboard:
 - `{type:'tabs', tabs, apps, unreadByApp, primaryUnreadByApp, unreadByRoom}` — tab/chat snapshot update
 - `{type:'notification', notification, unreadByApp, ...}` — new notification
 - `{type:'notification_read', id, unreadByApp, ...}` — echo after mark_read
+- `{type:'notification_deleted', id, unreadByApp, ...}` — echo after notification_delete
 - `{type:'focus_ack', appId, success, reason?}` — focus result; browser focus only acks after extension reply. No tracked tab / no extension returns `success:false` with `reason` (`no_tab` / `no_extension`). Dashboard marks a conversation read only after `focus_ack success:true`; failure or a 4s timeout leaves it unread.
 - `{type:'monitor', cpu, ram, disk, net, ts}` — system resources (every 2s)
 - `{type:'spotify', available, playing, title, artist, album, artUrl, duration, position}` — Spotify state
@@ -400,14 +406,14 @@ resolutions and its own Errors screen.
   instead of showing a stale count.
 - `ws.py` registers the poller's update callback (`set_on_update`) so every poll
   broadcasts to connected dashboards, and sends the last status on connect.
-- Home's right column is the payroll-change list plus the compact
-  `OlympusWidget` strip. The widget flashes **only** while Olympus is reachable
-  and `unacked_issues > 0`; at zero unacked issues it is calm (either "No
-  payroll errors" or, when issues exist but are acknowledged, "N known ·
-  acknowledged"), and muted when Olympus is offline.
-- The whole strip is one tap target and it only acknowledges: a tap sends
-  `{action:'olympus_ack'}` and nothing else (the widget no longer opens
-  Olympus). The message carries no issue data: the server acknowledges the keys
+- Home's pulse row carries the Olympus tile (PROD unacked count + top issue
+  line); the legacy `OlympusWidget` component is unused. The tile is alert
+  **only** while Olympus is reachable and unacked PROD issues > 0 (which
+  auto-opens the detail region); UAT-only unacked is warn, zero unacked is
+  calm, offline is muted.
+- Acknowledging lives in the Olympus detail region's ack button: it sends
+  `{action:'olympus_ack'}` and nothing else (the tile's `↗` opens Olympus in
+  a new browser tab via `window.open`, not the server `olympus_open`). The message carries no issue data: the server acknowledges the keys
   its own last poll reported as unacked, inserts them into
   `olympus_acknowledged` (`issue_key`, `acked_at`) and re-broadcasts the rebuilt
   payload. Acknowledging stops the flashing but does not hide the errors — the
@@ -456,7 +462,6 @@ Incoming notifications are ranked by a decision model, not a keyword rule.
 
 ## Notes
 
-- **CorgiBar**: a pixel corgi (`public/corgi/`, community Codex pet from codex-pet.org/pets/corgi/) patrols an absolute overlay strip just above the bottom bar — no layout space reserved, `pointer-events-none`, respects `prefers-reduced-motion`. Behaviors: walk (40px/s, bounces at edges), plus random breaks — idle, wait, review, wave (first break after boot), and jump. Its sprite sheet's run rows are swapped vs the Codex convention ("runRight" faces left) — CorgiBar compensates.
 - **Extension content scripts** run in the ISOLATED world at `document_idle` on `https://discord.com/*` and `https://chat.google.com/*`. They parse title/sidebar aria labels/open-message DOM, not page `Notification` calls. Discord/GChat DOM is obfuscated and selectors are best-effort with fallbacks; live DOM changes may need selector updates in `content/discord.js` / `content/gchat.js`. Reload the unpacked extension in `chrome://extensions` after manifest/content-script changes.
 - **Notification chime fallback**: `useSound` falls back to `/sounds/default.mp3` when a configured named sound errors/404s (e.g. `kalert.mp3` is not shipped). Both `notification_read`/`notification_deleted`/`notification` server broadcasts include current unread counts; the dashboard skips optimistic mark-read mutations while disconnected, renders `OFFLINE` in the status bar when disconnected, and prefers server `unreadByApp` over local unread-row counts.
 - Focus for browser apps uses extension tab routing (truthful `focus_ack`; no tab/no extension -> failure); for native apps uses `wmctrl -x -a <WM_CLASS>`. Requires `wmctrl` installed.

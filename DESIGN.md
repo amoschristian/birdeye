@@ -313,12 +313,13 @@ radius; the primary control is 104px wide, accent filled with `#101211` text,
 **Toast** — bottom 72px, centered, panel with 1px `--ok` border and 5px ok
 left bar, 14×20px padding, 17px/600 ink text, 140ms opacity/translate fade.
 
-**Olympus payroll-errors widget** — a single full-width tap target strip
-(min-height 104px) with panel/edge/bevel styling and a 4px left accent
-(`--edge-hi` idle, `--ok` calm, `--alert` alert). 8px lamp, 15px/600 uppercase
-dim title, mono 32px alert count, 19px ink summary, mono 14px dim detail.
-Alert state uses an alert-tinted background and a 0.9s border/background flash
-between alert and the teal accent; offline is 0.72 opacity with faint title.
+**Olympus payroll errors (Home pulse tile)** — the standalone
+`OlympusWidget` strip is legacy/unused; Olympus now renders as one tile in
+Home's pulse row (see "Home status colour semantics" below): alert when
+unacked PROD issues > 0, warn for UAT-only, ok when calm, muted offline.
+Its detail region lists up to three PROD unacked items with an ack button.
+The old widget's flash classes remain in `cockpit.css` but nothing renders
+them.
 
 ## Semantic color discipline
 
