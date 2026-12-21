@@ -45,6 +45,7 @@ interface UseWebSocketReturn {
   todoDone: (id: number) => void;
   todoDismiss: (id: number) => void;
   todoSnooze: (id: number) => void;
+  todoAdd: (title: string, kind: 'check' | 'solve') => void;
 }
 
 interface PendingFocus {
@@ -400,5 +401,9 @@ export function useWebSocket(host: string): UseWebSocketReturn {
     sendMessage({ action: 'todo_snooze', id });
   }, [sendMessage]);
 
-  return { apps, tabs, notifications, chatEvents, payrollChanges, monitorData, spotifyData, calendarEvents, connected, unreadCounts, soundMuted, manualSoundMuted, toggleSoundMuted, setEventSoundMuted, markRead, deleteNotification, markAllRead, clearRead, chatMarkRead, chatMarkAppRead, focusApp, spotifyCommand, switchWorkspace, goToWorkspace, openPayroll, olympusStatus, heraStatus, ackOlympus, todos, todoDone, todoDismiss, todoSnooze };
+  const todoAdd = useCallback((title: string, kind: 'check' | 'solve') => {
+    sendMessage({ action: 'todo_add', title, kind });
+  }, [sendMessage]);
+
+  return { apps, tabs, notifications, chatEvents, payrollChanges, monitorData, spotifyData, calendarEvents, connected, unreadCounts, soundMuted, manualSoundMuted, toggleSoundMuted, setEventSoundMuted, markRead, deleteNotification, markAllRead, clearRead, chatMarkRead, chatMarkAppRead, focusApp, spotifyCommand, switchWorkspace, goToWorkspace, openPayroll, olympusStatus, heraStatus, ackOlympus, todos, todoDone, todoDismiss, todoSnooze, todoAdd };
 }

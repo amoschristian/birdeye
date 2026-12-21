@@ -724,7 +724,7 @@ export function HomeScreen({
                       <span class="home-todo__body">
                         <span class="home-todo__title">{cleanText(todo.title)}</span>
                         <span class="home-todo__meta">
-                          {todo.ticket_key || cleanText(todo.conversation)} ·{' '}
+                          {todo.ticket_key || cleanText(todo.conversation) || 'Manual'} ·{' '}
                           {formatRelativeTime(todo.updated_at)}
                         </span>
                       </span>

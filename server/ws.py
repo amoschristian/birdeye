@@ -636,6 +636,12 @@ async def ws_dashboard(websocket: WebSocket):
                     )
                     await asyncio.to_thread(wm.open_url, url, title)
 
+            elif action == "todo_add":
+                title = data.get("title")
+                kind = data.get("kind")
+                if isinstance(title, str) and title.strip():
+                    await assistant.add_manual_todo(title, kind if isinstance(kind, str) else "check")
+
             elif action in ("todo_done", "todo_dismiss", "todo_snooze"):
                 row_id = data.get("id")
                 if isinstance(row_id, int) and not isinstance(row_id, bool):

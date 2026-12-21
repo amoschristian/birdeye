@@ -52,6 +52,7 @@ export function CockpitApp() {
     todoDone,
     todoDismiss,
     todoSnooze,
+    todoAdd,
     spotifyData,
     calendarEvents,
     connected,
@@ -327,6 +328,10 @@ export function CockpitApp() {
               onDone={todoDone}
               onDismiss={todoDismiss}
               onSnooze={todoSnooze}
+              onAdd={(title, kind) => {
+                todoAdd(title, kind);
+                showToast('Todo added');
+              }}
             />
           )}
 

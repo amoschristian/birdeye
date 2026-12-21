@@ -327,6 +327,44 @@ async def judge_jira_burst(
     )
 
 
+async def add_manual_todo(title: str, kind: str) -> dict | None:
+    """A todo the user typed in on the panel. No Jev verdict — the human is
+    the judge here, so probabilities stay null and score derives to quiet;
+    it sorts by recency among the unranked until a real ask outranks it."""
+    text = " ".join(str(title or "").split())[:200]
+    if not text or kind not in ("check", "solve"):
+        return None
+    ticket_keys = extract_ticket_keys(text)
+    todo = db.upsert_todo(
+        kind=kind,
+        title=text,
+        snippet=text,
+        source_type="manual",
+        source_ref="",
+        app_id="manual",
+        conversation="",
+        sender="",
+        ticket_key=ticket_keys[0] if ticket_keys else "",
+        url="",
+        needs_check=None,
+        needs_solution=None,
+        urgency=None,
+        jev_model=None,
+        mentions_me=False,
+        dedupe_key=f"manual|{kind}|{snippet_hash(text.lower())}",
+    )
+    if todo is None:
+        return None
+    # Re-adding what was dismissed is an explicit change of mind.
+    if todo["state"] == "dismissed":
+        db.set_todo_state(todo["id"], "open")
+        todo = {**todo, "state": "open"}
+    logger.info(f"assistant: manual todo #{todo['id']} ({kind}) {text[:60]!r}")
+    from ws import broadcast_todos
+    await broadcast_todos()
+    return todo
+
+
 async def _apply_decision(*, dedupe_prefix: str, title: str, snippet: str,
                           source_type: str, source_ref: str, app_id: str,
                           conversation: str, sender: str, ticket_key: str,

@@ -180,7 +180,7 @@ export interface ServerWorkspaceAckMessage {
   success: boolean;
 }
 
-export type ClientMessage = ClientFocusAction | ClientMarkReadAction | ClientNotificationDeleteAction | ClientClearReadAction | ClientMarkAllReadAction | ClientChatMarkReadAction | ClientChatMarkAppReadAction | ClientSwitchWorkspaceAction | ClientSpotifyAction | ClientPayrollOpenAction | ClientOlympusAckAction | ClientTodoAction;
+export type ClientMessage = ClientFocusAction | ClientMarkReadAction | ClientNotificationDeleteAction | ClientClearReadAction | ClientMarkAllReadAction | ClientChatMarkReadAction | ClientChatMarkAppReadAction | ClientSwitchWorkspaceAction | ClientSpotifyAction | ClientPayrollOpenAction | ClientOlympusAckAction | ClientTodoAction | ClientTodoAddAction;
 
 // ── Monitor types ─────────────────────────────────────────────────
 
@@ -424,4 +424,10 @@ export interface ServerTodosMessage {
 export interface ClientTodoAction {
   action: 'todo_done' | 'todo_dismiss' | 'todo_snooze';
   id: number;
+}
+
+export interface ClientTodoAddAction {
+  action: 'todo_add';
+  title: string;
+  kind: 'check' | 'solve';
 }

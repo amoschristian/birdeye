@@ -12,12 +12,14 @@ interface Props {
   onDone: (id: number) => void;
   onDismiss: (id: number) => void;
   onSnooze: (id: number) => void;
+  onAdd: (title: string, kind: 'check' | 'solve') => void;
 }
 
 const PER_PAGE = 4;
 
 /** Where an ask came from, in the panel's own vocabulary. */
 function sourceLabel(todo: Todo, apps: AppConfig[]): string {
+  if (todo.source_type === 'manual') return 'Manual';
   if (todo.source_type === 'jira_comment') {
     return todo.ticket_key ? `Jira · ${todo.ticket_key}` : 'Jira comment';
   }
@@ -33,9 +35,20 @@ function sourceLabel(todo: Todo, apps: AppConfig[]): string {
  * the server. Reading a todo never completes it — Done/Dismiss/Snooze are
  * explicit taps, and a dismissal is the label future thresholds tune from.
  */
-export function TodosScreen({ todos, apps, onBack, onOpenChat, onDone, onDismiss, onSnooze }: Props) {
+export function TodosScreen({ todos, apps, onBack, onOpenChat, onDone, onDismiss, onSnooze, onAdd }: Props) {
   const [page, setPage] = useState(0);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [draftKind, setDraftKind] = useState<'check' | 'solve'>('check');
+
+  const submitAdd = () => {
+    const text = draft.trim();
+    if (!text) return;
+    onAdd(text, draftKind);
+    setDraft('');
+    setAdding(false);
+  };
 
   const active = todos.filter((todo) => todo.state === 'open');
   const selected = active.find((todo) => todo.id === selectedId) ?? null;
@@ -128,8 +141,81 @@ export function TodosScreen({ todos, apps, onBack, onOpenChat, onDone, onDismiss
           {active.length} open
         </span>
         <span class="spacer" />
+        <button
+          type="button"
+          class="btn btn--sm"
+          onClick={() => setAdding(true)}
+          aria-label="Add a todo manually"
+        >
+          + Add
+        </button>
         <Pager page={slice.page} pages={slice.pages} onChange={setPage} />
       </header>
+
+      {adding && (
+        <div class="todo-modal-backdrop" onClick={() => setAdding(false)}>
+          <div
+            class="todo-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Add a todo"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <span class="todo-modal__title">Add a todo</span>
+            <input
+              class="todo-modal__input"
+              type="text"
+              value={draft}
+              placeholder="What needs checking or solving?"
+              maxlength={200}
+              ref={(el) => { if (el) el.focus(); }}
+              onInput={(event) => setDraft((event.currentTarget as HTMLInputElement).value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') submitAdd();
+                if (event.key === 'Escape') setAdding(false);
+              }}
+              aria-label="Todo text"
+            />
+            <div class="todo-kind-toggle" role="group" aria-label="Todo kind">
+              <button
+                type="button"
+                class={'ack-btn todo-action' + (draftKind === 'check' ? ' is-selected' : '')}
+                aria-pressed={draftKind === 'check'}
+                onClick={() => setDraftKind('check')}
+              >
+                Check
+              </button>
+              <button
+                type="button"
+                class={'ack-btn todo-action' + (draftKind === 'solve' ? ' is-selected' : '')}
+                aria-pressed={draftKind === 'solve'}
+                onClick={() => setDraftKind('solve')}
+              >
+                Solve
+              </button>
+            </div>
+            <div class="todo-modal__actions">
+              <button
+                type="button"
+                class="ack-btn todo-action"
+                onClick={() => setAdding(false)}
+                aria-label="Cancel adding a todo"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                class="ack-btn todo-action"
+                onClick={submitAdd}
+                disabled={!draft.trim()}
+                aria-label="Add this todo"
+              >
+                Add todo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div class="rows">
         {slice.items.length === 0 ? (
