@@ -231,7 +231,8 @@ class Database:
                 kind TEXT NOT NULL DEFAULT 'message',
                 mine INTEGER NOT NULL DEFAULT 0,
                 read_at REAL,
-                dedupe_key TEXT NOT NULL UNIQUE
+                dedupe_key TEXT NOT NULL UNIQUE,
+                conversation_key TEXT NOT NULL DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS idx_chat_events_app_ts
                 ON chat_events(app_id, event_ts DESC);
@@ -318,6 +319,7 @@ class Database:
             ("read_at", "REAL"),
             ("dedupe_key", "TEXT NOT NULL DEFAULT ''"),
             ("classified_at", "REAL"),
+            ("conversation_key", "TEXT NOT NULL DEFAULT ''"),
         ]:
             if column not in chat_columns:
                 self._conn.execute(
@@ -326,6 +328,22 @@ class Database:
         self._conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_events_dedupe_key "
             "ON chat_events(dedupe_key)"
+        )
+        # Normalized conversation key, stored at insert so burst queries
+        # filter in SQL before LIMIT instead of scanning the whole app.
+        pending_keys = self._conn.execute(
+            "SELECT id, conversation FROM chat_events "
+            "WHERE conversation_key='' OR conversation_key IS NULL"
+        ).fetchall()
+        if pending_keys:
+            self._conn.executemany(
+                "UPDATE chat_events SET conversation_key=? WHERE id=?",
+                [(conversation_key(row["conversation"]), row["id"]) for row in pending_keys],
+            )
+            logger.info(f"chat_events: backfilled conversation_key on {len(pending_keys)} row(s)")
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_chat_events_conv_classified "
+            "ON chat_events(app_id, conversation_key, classified_at, received_at)"
         )
 
         # Migration: Argus review metadata on pre-existing payroll rows.
@@ -722,7 +740,7 @@ class Database:
             cur = conn.execute(
                 "INSERT OR IGNORE INTO chat_events "
                 "(app_id, conversation, sender, snippet, event_ts, received_at, "
-                "kind, mine, dedupe_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "kind, mine, dedupe_key, conversation_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     app_id,
                     str(conversation or "")[:200],
@@ -733,6 +751,7 @@ class Database:
                     "reaction" if kind == "reaction" else "message",
                     1 if mine else 0,
                     dedupe_key,
+                    conversation_key(conversation),
                 ),
             )
             if cur.rowcount == 0:
@@ -803,33 +822,47 @@ class Database:
             logger.error(f"has_similar_chat_event failed: {e}")
             return False
 
-    def has_identical_snippet_recent(
-        self, app_id: str, conversation_key_value: str, snippet_digest: str,
+    def find_identical_snippet_recent(
+        self, app_id: str, conv_key: str, snippet_digest: str,
         event_ts_ms: float, window_ms: float = 5000,
-    ) -> bool:
-        """True when the same snippet was queued in this conversation ±window.
+    ) -> dict | None:
+        """The queued copy of this snippet in this conversation ±window, if any.
 
         The extension tracker sometimes captures one message twice through
         two parse paths (~1s apart, one with an empty sender); sender-blind
-        matching is what catches those pairs.
+        matching is what catches those pairs. Returns the existing row so
+        the caller can enrich it with the richer copy's sender/mine.
         """
         if not self._usable:
-            return False
+            return None
         try:
             conn = self._connect()
             rows = conn.execute(
-                "SELECT conversation, snippet FROM chat_events "
-                "WHERE app_id=? AND event_ts >= ? AND event_ts <= ?",
-                (app_id, float(event_ts_ms) - window_ms, float(event_ts_ms) + window_ms),
+                "SELECT id, sender, mine, snippet FROM chat_events "
+                "WHERE app_id=? AND conversation_key=? AND event_ts >= ? AND event_ts <= ?",
+                (app_id, conv_key, float(event_ts_ms) - window_ms, float(event_ts_ms) + window_ms),
             ).fetchall()
-            return any(
-                conversation_key(row["conversation"]) == conversation_key_value
-                and snippet_hash(row["snippet"]) == snippet_digest
-                for row in rows
-            )
+            for row in rows:
+                if snippet_hash(row["snippet"]) == snippet_digest:
+                    return {"id": row["id"], "sender": row["sender"], "mine": bool(row["mine"])}
+            return None
         except sqlite3.Error as e:
-            logger.error(f"has_identical_snippet_recent failed: {e}")
-            return False
+            logger.error(f"find_identical_snippet_recent failed: {e}")
+            return None
+
+    def update_chat_event_identity(self, event_id: int, sender: str, mine: bool) -> None:
+        """Fill in sender/mine on a queued copy from its richer duplicate."""
+        if not self._usable:
+            return
+        try:
+            conn = self._connect()
+            conn.execute(
+                "UPDATE chat_events SET sender=?, mine=? WHERE id=?",
+                (str(sender or "")[:120], 1 if mine else 0, event_id),
+            )
+            conn.commit()
+        except sqlite3.Error as e:
+            logger.error(f"update_chat_event_identity failed: {e}")
 
     def mark_chat_events_read(self, app_id: str, conversation: str) -> int:
         """Mark queued events for one conversation read; returns rows updated."""
@@ -995,18 +1028,14 @@ class Database:
             rows = conn.execute(
                 "SELECT id, app_id, conversation, sender, snippet, event_ts, "
                 "received_at, kind, mine, read_at FROM chat_events "
-                "WHERE app_id=? AND classified_at IS NULL "
-                "ORDER BY received_at DESC, id DESC LIMIT ?",
-                (app_id, limit),
+                "WHERE app_id=? AND conversation_key=? AND classified_at IS NULL "
+                "ORDER BY event_ts ASC, id ASC LIMIT ?",
+                (app_id, conv_key, limit),
             ).fetchall()
         except sqlite3.Error as e:
             logger.error(f"get_unclassified_for_conversation failed: {e}")
             return []
-        picked = [
-            self._row_to_chat_event(row) for row in rows
-            if conversation_key(row["conversation"]) == conv_key
-        ]
-        return sorted(picked, key=lambda e: (e["event_ts"], e["id"]))
+        return [self._row_to_chat_event(row) for row in rows]
 
     def mark_unclassified_before(self, cutoff_received_at: float) -> int:
         """Consume backlog older than the cutoff without judging it."""
@@ -1025,6 +1054,29 @@ class Database:
             logger.error(f"mark_unclassified_before failed: {e}")
             return 0
 
+    def get_unclassified_conversation_keys(
+        self, since_received_at: float | None = None,
+    ) -> list[tuple[str, str]]:
+        """Distinct (app_id, conversation) pairs with unjudged events."""
+        if not self._usable:
+            return []
+        clauses = ["classified_at IS NULL"]
+        params: list = []
+        if since_received_at is not None:
+            clauses.append("received_at>=?")
+            params.append(since_received_at)
+        try:
+            conn = self._connect()
+            rows = conn.execute(
+                "SELECT DISTINCT app_id, conversation FROM chat_events "
+                f"WHERE {' AND '.join(clauses)}",
+                params,
+            ).fetchall()
+            return [(row["app_id"], row["conversation"]) for row in rows]
+        except sqlite3.Error as e:
+            logger.error(f"get_unclassified_conversation_keys failed: {e}")
+            return []
+
     def get_classified_context(
         self, app_id: str, conv_key: str, before_event_ts: float, limit: int = 3,
     ) -> list[dict]:
@@ -1036,17 +1088,14 @@ class Database:
             rows = conn.execute(
                 "SELECT id, app_id, conversation, sender, snippet, event_ts, "
                 "received_at, kind, mine, read_at FROM chat_events "
-                "WHERE app_id=? AND classified_at IS NOT NULL AND event_ts<? "
-                "ORDER BY event_ts DESC, id DESC LIMIT 30",
-                (app_id, before_event_ts),
+                "WHERE app_id=? AND conversation_key=? AND classified_at IS NOT NULL AND event_ts<? "
+                "ORDER BY event_ts DESC, id DESC LIMIT ?",
+                (app_id, conv_key, before_event_ts, limit),
             ).fetchall()
         except sqlite3.Error as e:
             logger.error(f"get_classified_context failed: {e}")
             return []
-        picked = [
-            self._row_to_chat_event(row) for row in rows
-            if conversation_key(row["conversation"]) == conv_key
-        ][:limit]
+        picked = [self._row_to_chat_event(row) for row in rows]
         return list(reversed(picked))
 
     @staticmethod
@@ -1127,8 +1176,8 @@ class Database:
                 "needs_solution=excluded.needs_solution, urgency=excluded.urgency, "
                 "jev_model=excluded.jev_model, mentions_me=excluded.mentions_me, "
                 "snooze_until=NULL, updated_at=excluded.updated_at, "
-                "state=CASE WHEN assistant_todos.state='done' THEN 'open' ELSE assistant_todos.state END, "
-                "acted_at=CASE WHEN assistant_todos.state='done' THEN NULL ELSE assistant_todos.acted_at END",
+                "state=CASE WHEN assistant_todos.state IN ('done','snoozed') THEN 'open' ELSE assistant_todos.state END, "
+                "acted_at=CASE WHEN assistant_todos.state IN ('done','snoozed') THEN NULL ELSE assistant_todos.acted_at END",
                 (kind, title[:200], snippet[:500], source_type, source_ref[:200],
                  app_id, conversation[:200], sender[:120], ticket_key, url[:500],
                  needs_check, needs_solution, urgency, jev_model,
@@ -1144,18 +1193,28 @@ class Database:
             return None
 
     def get_todos(self, limit: int = 200) -> list[dict]:
-        """All todos, active first by derived score, then newest activity."""
+        """All todos, active first by derived score, then newest activity.
+
+        Open rows are fetched without a limit first: applying one global
+        limit before sorting would let 200 history rows push an older
+        still-open todo out of every payload.
+        """
         if not self._usable:
             return []
         try:
             conn = self._connect()
-            rows = conn.execute(
-                "SELECT * FROM assistant_todos ORDER BY updated_at DESC LIMIT ?", (limit,)
+            open_rows = conn.execute(
+                "SELECT * FROM assistant_todos WHERE state='open' "
+                "ORDER BY updated_at DESC LIMIT 500"
+            ).fetchall()
+            history_rows = conn.execute(
+                "SELECT * FROM assistant_todos WHERE state<>'open' "
+                "ORDER BY updated_at DESC LIMIT ?", (limit,)
             ).fetchall()
         except sqlite3.Error as e:
             logger.error(f"get_todos failed: {e}")
             return []
-        todos = [self._row_to_todo(row) for row in rows]
+        todos = [self._row_to_todo(row) for row in open_rows + history_rows]
 
         def sort_key(todo: dict):
             score, _band = self.todo_score(todo)
@@ -1163,6 +1222,23 @@ class Database:
             return (0 if active else 1, -score, -todo["updated_at"])
 
         return sorted(todos, key=sort_key)
+
+    def expire_snoozed_todos(self) -> int:
+        """Persist snooze expiry (state snoozed → open) once due; returns count."""
+        if not self._usable:
+            return 0
+        try:
+            conn = self._connect()
+            cur = conn.execute(
+                "UPDATE assistant_todos SET state='open', snooze_until=NULL, acted_at=NULL "
+                "WHERE state='snoozed' AND snooze_until IS NOT NULL AND snooze_until<=?",
+                (time.time(),),
+            )
+            conn.commit()
+            return cur.rowcount
+        except sqlite3.Error as e:
+            logger.error(f"expire_snoozed_todos failed: {e}")
+            return 0
 
     def set_todo_state(self, todo_id: int, state: str,
                        snooze_until: float | None = None) -> bool:
@@ -1522,6 +1598,13 @@ class Database:
         )
         conn.execute(
             "DELETE FROM jira_seen_comments WHERE seen_at < ?",
+            (time.time() - _DECISION_RETENTION_SECONDS,),
+        )
+        # Chat queue retention: only rows already read and judged, so unread
+        # counts and previews are unaffected.
+        conn.execute(
+            "DELETE FROM chat_events WHERE classified_at IS NOT NULL "
+            "AND read_at IS NOT NULL AND received_at < ?",
             (time.time() - _DECISION_RETENTION_SECONDS,),
         )
         conn.execute(

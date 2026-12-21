@@ -17,6 +17,29 @@ interface Props {
 
 const PER_PAGE = 4;
 
+/** Burst lines as quiet chat rows: sender in mono small caps, your own
+ *  lines set apart to the right so the exchange reads at a glance. */
+function SnippetLines({ snippet }: { snippet: string }) {
+  const lines = snippet.split('\n').filter((line) => line.trim().length > 0);
+  return (
+    <div class="todo-snippet" aria-label="Conversation">
+      {lines.map((line, index) => {
+        const mine = line.startsWith('[me] ');
+        const rest = mine ? line.slice(5) : line;
+        const splitAt = rest.indexOf(': ');
+        const sender = splitAt > 0 ? rest.slice(0, splitAt) : '';
+        const text = splitAt > 0 ? rest.slice(splitAt + 2) : rest;
+        return (
+          <div key={index} class={'todo-line' + (mine ? ' todo-line--mine' : '')}>
+            {sender && <span class="todo-line__sender">{sender}</span>}
+            <span class="todo-line__text">{text}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /** Where an ask came from, in the panel's own vocabulary. */
 function sourceLabel(todo: Todo, apps: AppConfig[]): string {
   if (todo.source_type === 'manual') return 'Manual';
@@ -81,7 +104,7 @@ export function TodosScreen({ todos, apps, onBack, onOpenChat, onDone, onDismiss
           </button>
         </header>
 
-        <div class="detail-head">
+        <div class={'detail-head todo-detail-head todo-detail-head--' + selected.attention_band}>
           <span class="detail-head__title">{selected.title}</span>
           <span class="detail-head__meta">
             {sourceLabel(selected, apps)} · {formatRelativeTime(selected.updated_at)} ago ·{' '}
@@ -90,7 +113,7 @@ export function TodosScreen({ todos, apps, onBack, onOpenChat, onDone, onDismiss
         </div>
 
         <div class="todo-detail">
-          {showSnippet && <p class="todo-detail__snippet">{selected.snippet}</p>}
+          {showSnippet && <SnippetLines snippet={selected.snippet} />}
           <div class="todo-actions">
             {selected.source_type === 'jira_comment' ? (
               selected.url && (
@@ -103,7 +126,7 @@ export function TodosScreen({ todos, apps, onBack, onOpenChat, onDone, onDismiss
                   Open ticket ↗
                 </button>
               )
-            ) : (
+            ) : selected.source_type === 'chat' ? (
               <button
                 type="button"
                 class="ack-btn todo-action"
@@ -112,7 +135,7 @@ export function TodosScreen({ todos, apps, onBack, onOpenChat, onDone, onDismiss
               >
                 Open chat
               </button>
-            )}
+            ) : null}
             <button type="button" class="ack-btn todo-action" onClick={act(onDone)} aria-label="Mark todo done">
               ✓ Done
             </button>

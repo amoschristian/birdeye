@@ -215,13 +215,18 @@ def _ingest_chat_events(app_cfg, events: list):
         # One message captured twice through two tracker parse paths lands
         # ~1s apart, sometimes with an empty sender on one copy; its
         # dedupe keys differ, so collapse it here by snippet+time instead.
-        if len(snippet) >= 12 and db.has_identical_snippet_recent(
-            app_cfg.id,
-            conversation_key(conversation),
-            snippet_hash(snippet),
-            event_ts,
-        ):
-            continue
+        # Keep the richer copy's identity on the stored row.
+        if len(snippet) >= 12:
+            existing = db.find_identical_snippet_recent(
+                app_cfg.id,
+                conversation_key(conversation),
+                snippet_hash(snippet),
+                event_ts,
+            )
+            if existing is not None:
+                if (not (existing["sender"] or "").strip() and sender) or (mine and not existing["mine"]):
+                    db.update_chat_event_identity(existing["id"], sender, mine or existing["mine"])
+                continue
         row = db.insert_chat_event(
             app_id=app_cfg.id,
             conversation=conversation,

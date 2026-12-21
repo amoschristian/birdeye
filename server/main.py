@@ -308,6 +308,7 @@ async def lifespan(app: FastAPI):
     # were pending when the server last stopped.
     await jira_client.start()
     assistant.rehydrate()
+    snooze_task = asyncio.create_task(assistant.snooze_watcher())
 
     # Send initial calendar state to new dashboards
     from ws import broadcast_calendar
@@ -347,6 +348,7 @@ async def lifespan(app: FastAPI):
     await olympus_client.stop()
     await hera_client.stop()
     await jira_client.stop()
+    snooze_task.cancel()
 
     await system_monitor.stop()
     await spotify_listener.stop()

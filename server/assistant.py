@@ -34,9 +34,8 @@ logger = logging.getLogger(__name__)
 
 DEBOUNCE_SECONDS = 30.0
 MAX_BURST_SECONDS = 120.0
-REHYDRATE_WINDOW_SECONDS = 600
 CONTEXT_PRIOR = 3
-TODO_THRESHOLD = 0.6  # max(needs_check, needs_solution) at or above → a todo
+TODO_THRESHOLD = 0.75  # max(needs_check, needs_solution) at or above → a todo
 MAX_STATE_CHARS = 2500
 
 _TICKET_RE = re.compile(r"\b((?:PRODUCT|PAYROLL|SUPPORT)-\d+)\b", re.IGNORECASE)
@@ -160,42 +159,97 @@ async def _run_burst(key: str, app_id: str, conversation: str, delay: float) -> 
     await judge_chat_burst(app_id, conversation)
 
 
-def rehydrate() -> None:
-    """Re-schedule bursts for unjudged recent events after a restart.
+ROLLOUT_KEY = "assistant_rollout_at"
 
-    Anything older than the window is pre-feature backlog: consume it
-    unjudged so it cannot starve fresh bursts forever.
+
+def rehydrate() -> None:
+    """Re-schedule bursts for unjudged events after a restart.
+
+    Only the first run (rollout) may discard unjudged history: events older
+    than the rollout epoch were never going to be judged. Every later start
+    reschedules *all* pending conversations, however old — a pending burst
+    lost to a long outage is still an ask someone is waiting on.
     """
-    cutoff = time.time() - REHYDRATE_WINDOW_SECONDS
-    consumed = db.mark_unclassified_before(cutoff)
+    now = time.time()
+    epoch_raw = db.get_poller_state(ROLLOUT_KEY)
+    if epoch_raw is None:
+        db.set_poller_state(ROLLOUT_KEY, str(now))
+        epoch = now
+    else:
+        try:
+            epoch = float(epoch_raw)
+        except ValueError:
+            epoch = now
+    consumed = db.mark_unclassified_before(epoch)
     if consumed:
-        logger.info(f"assistant: consumed {consumed} backlog event(s) older than the rehydrate window")
-    events = db.get_unclassified_chat_events(since_received_at=cutoff)
-    conversations: dict[tuple[str, str], None] = {}
-    for event in events:
-        conversations.setdefault((event["app_id"], event["conversation"]), None)
+        logger.info(f"assistant: consumed {consumed} pre-rollout backlog event(s)")
+    conversations = db.get_unclassified_conversation_keys(since_received_at=epoch)
     for app_id, conversation in conversations:
         schedule_chat_burst(app_id, conversation)
     if conversations:
         logger.info(f"assistant: re-scheduled {len(conversations)} burst(s) from before restart")
 
 
-def _format_lines(events: list[dict]) -> str:
+async def snooze_watcher() -> None:
+    """Broadcast when snoozes expire, so dashboards unhide todos on time
+    instead of whenever some unrelated event happens to refresh them."""
+    while True:
+        await asyncio.sleep(60)
+        try:
+            if db.expire_snoozed_todos() > 0:
+                from ws import broadcast_todos
+                await broadcast_todos()
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            logger.warning(f"assistant: snooze watcher failed ({type(error).__name__}): {error}")
+
+
+def _forward_fill_senders(events: list[dict], app) -> None:
+    """Grouped-message continuations arrive with no sender. They belong to
+    whoever spoke just before them in the same burst, so carry that author
+    (and the mine flag, when that author is the user) forward."""
+    prev_sender = ""
+    for event in events:
+        sender = (event.get("sender") or "").strip()
+        if not sender and prev_sender:
+            event["sender"] = prev_sender
+            if app is not None and app.is_self_sender(prev_sender):
+                event["mine"] = True
+            sender = prev_sender
+        if sender:
+            prev_sender = sender
+
+
+def _sender_label(event: dict, conversation: str = "") -> str:
+    """Who wrote this line. The tracker sometimes captures a message with
+    no sender; in a DM the conversation names the other person, which is
+    the best available label — in a channel there is none, so say so."""
+    sender = (event.get("sender") or "").strip()
+    if sender:
+        return sender
+    name = (conversation or "").strip().lstrip("@#").strip()
+    if (conversation or "").strip().startswith("@") and name:
+        return name
+    return "unknown"
+
+
+def _format_lines(events: list[dict], conversation: str = "") -> str:
     lines = []
     prev_snippet = None
     for event in events:
         snippet = event.get("snippet") or ""
-        sender = event.get("sender") or ""
+        sender = _sender_label(event, conversation)
         if snippet and snippet == prev_snippet:
             # Duplicate capture of the previous line (see ws ingest dedupe);
             # keep whichever copy named the sender.
-            if lines and ": " in lines[-1] and lines[-1].split(": ", 1)[0].endswith("?") and sender:
+            if lines and ": " in lines[-1] and lines[-1].split(": ", 1)[0].endswith("unknown") and event.get("sender"):
                 prefix = "[me] " if event.get("mine") else ""
                 lines[-1] = f"{prefix}{sender}: {snippet}"
             continue
         prev_snippet = snippet
         prefix = "[me] " if event.get("mine") else ""
-        lines.append(f"{prefix}{sender or '?'}: {snippet}")
+        lines.append(f"{prefix}{sender}: {snippet}")
     return "\n".join(lines)
 
 
@@ -220,6 +274,7 @@ async def _judge_chat_events(app_id: str, conversation: str, events: list[dict])
         return
     if all(event.get("mine") or event.get("kind") == "reaction" for event in events):
         return
+    _forward_fill_senders(events, app)
 
     burst_text = "\n".join(event.get("snippet") or "" for event in events)
     ticket_keys = extract_ticket_keys(burst_text)
@@ -233,8 +288,8 @@ async def _judge_chat_events(app_id: str, conversation: str, events: list[dict])
     prior = db.get_classified_context(
         app_id, conversation_key(conversation), events[0]["event_ts"], CONTEXT_PRIOR,
     )
-    context = _format_lines(prior)
-    message = _format_lines(events)
+    context = _format_lines(prior, conversation)
+    message = _format_lines(events, conversation)
     state = {
         "source": "chat",
         "app": app.name if app else app_id,

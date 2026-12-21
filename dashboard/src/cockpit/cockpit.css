@@ -3119,6 +3119,62 @@
     overflow-wrap: anywhere;
   }
 
+  /* Detail polish: band accent on the title, conversation on a panel
+     surface with sender labels — structure without decoration. */
+  .todo-detail-head {
+    padding-left: 14px;
+    border-left: 3px solid var(--edge);
+  }
+
+  .todo-detail-head--pinned { border-left-color: var(--alert); }
+  .todo-detail-head--top { border-left-color: var(--warn); }
+  .todo-detail-head--current { border-left-color: var(--amber); }
+
+  .todo-snippet {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 16px 18px;
+    background: var(--panel);
+    border: 1px solid var(--edge);
+    border-radius: 10px;
+  }
+
+  .todo-line {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    max-width: 92%;
+    min-width: 0;
+  }
+
+  .todo-line--mine {
+    align-self: flex-end;
+    align-items: flex-end;
+    text-align: right;
+  }
+
+  .todo-line__sender {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--amber);
+  }
+
+  .todo-line--mine .todo-line__sender { color: var(--faint); }
+
+  .todo-line__text {
+    font-size: 17px;
+    line-height: 1.55;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+
+  .todo-line--mine .todo-line__text { color: var(--dim); }
+
   .todo-actions {
     display: flex;
     flex-wrap: wrap;
