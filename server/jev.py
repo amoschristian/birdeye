@@ -1,7 +1,7 @@
 """
 Jev attention ranking — server-side decision model for notifications.
 
-Jev (typesafe/jev-1.14) reads a piece of state and answers typed questions
+Jev (jev-1.14) reads a piece of state and answers typed questions
 with calibrated probabilities. We ask two:
 
   needs_me  (noul)  — does this require a reply, decision, or action from the
@@ -13,15 +13,12 @@ Those two probabilities are the only facts we persist. The band, the
 the thresholds below can be retuned without re-calling the model or
 migrating a single row.
 
-Two transports, chosen at first use (see `transport()`):
+One transport: OpenCode Go's SystemOne endpoint with OPENCODE_API_KEY
+(`jev-1.14`) — the Go subscription, no subprocess, ~1s. Decision models draw
+from the Go allowance at list price ($0.042/M input tokens); at ~480 tokens
+per notification that is a rounding error against coding usage.
 
-  commandcode-api  HTTP to Command Code's Provider API (`v1/systemone`) with
-                   CMD_API_KEY — the same subscription, no subprocess, ~1s.
-  commandcode      `cmd -p <request> -m typesafe/jev` — reuses the CLI login
-                   already on this machine, no key of its own, but pays for a
-                   short-lived CLI process (~2s) per notification.
-
-Every failure path (no transport, offline, timeout, malformed answer) leaves
+Every failure path (no key, offline, timeout, malformed answer) leaves
 the row unclassified, which falls back to the rule the panel used before the
 model existed. A notification is never held back waiting for this.
 """
@@ -31,10 +28,8 @@ import datetime
 import json
 import logging
 import os
-import shutil
 import time
 from dataclasses import dataclass
-from pathlib import Path
 
 import httpx
 
@@ -45,16 +40,10 @@ from notif_importance import has_direct_mention, has_handle_mention, is_dm_notif
 
 logger = logging.getLogger(__name__)
 
-PROVIDER_ENDPOINT = "https://api.commandcode.ai/provider/v1/systemone"
-PROVIDER_TIMEOUT_SECONDS = 8.0
-COMMANDCODE_MODEL = "typesafe/jev"
-COMMANDCODE_TIMEOUT_SECONDS = 20.0
+OPENCODE_GO_ENDPOINT = "https://opencode.ai/inference/go/systemone/v1/systemone"
+OPENCODE_GO_TIMEOUT_SECONDS = 8.0
+OPENCODE_GO_MODEL = "jev-1.14"
 MAX_MESSAGE_CHARS = 1000
-
-MODEL_BY_TRANSPORT = {
-    "commandcode-api": COMMANDCODE_MODEL,
-    "commandcode": COMMANDCODE_MODEL,
-}
 
 # ── Policy ────────────────────────────────────────────────────────
 # Nothing persisted depends on these values; change them and every stored
@@ -77,11 +66,6 @@ DEDUPE_WINDOW_SECONDS = 120
 _pending: set[asyncio.Task] = set()
 _recent: dict[str, float] = {}
 _warned_disabled = False
-_cmd_binary: str | None | bool = False  # False = not resolved yet
-_cmd_slots: asyncio.Semaphore | None = None
-# A key that is present but rejected (expired, wrong scope) must not be paid
-# for on every notification: once the API refuses, the CLI answers instead.
-_api_unusable = False
 
 
 @dataclass(frozen=True)
@@ -91,48 +75,13 @@ class Attention:
     important: bool
 
 
-def transport() -> str | None:
-    """Return the transport name, or None when nothing can answer.
-
-    BIRDEYE_JEV_TRANSPORT forces one ("off" disables ranking). Otherwise a
-    subscription key wins over shelling out to the CLI.
-    """
-    forced = os.environ.get("BIRDEYE_JEV_TRANSPORT", "").strip().lower()
-    if forced in ("off", "none", "disabled"):
-        return None
-    if forced in MODEL_BY_TRANSPORT:
-        return forced
-    if commandcode_api_key() and not _api_unusable:
-        return "commandcode-api"
-    if cmd_binary() is not None:
-        return "commandcode"
-    return None
-
-
-def commandcode_api_key() -> str | None:
-    """The Provider API key — the same one that authenticates the CLI."""
-    return os.environ.get("CMD_API_KEY") or os.environ.get("COMMANDCODE_API_KEY")
+def opencode_go_api_key() -> str | None:
+    """The OpenCode Go API key (personal or service-account) for SystemOne."""
+    return os.environ.get("OPENCODE_API_KEY") or None
 
 
 def enabled() -> bool:
-    return transport() is not None
-
-
-def cmd_binary() -> str | None:
-    """Locate the Command Code CLI, or None if this machine has no install."""
-    global _cmd_binary
-    if _cmd_binary is not False:
-        return _cmd_binary
-
-    found = os.environ.get("BIRDEYE_CMD") or shutil.which("cmd")
-    if not found:
-        # nvm installs into ~/.nvm/versions/node/<version>/bin, which the
-        # systemd user PATH does not include.
-        installed = sorted(Path.home().glob(".nvm/versions/node/*/bin/cmd"))
-        found = str(installed[-1]) if installed else None
-
-    _cmd_binary = found
-    return _cmd_binary
+    return opencode_go_api_key() is not None
 
 
 def start(notification: Notification, app=None) -> None:
@@ -144,7 +93,7 @@ def start(notification: Notification, app=None) -> None:
         return
     if not enabled():
         if not _warned_disabled:
-            logger.info("Jev disabled: no CMD_API_KEY and no Command Code CLI")
+            logger.info("Jev disabled: no OPENCODE_API_KEY")
             _warned_disabled = True
         return
     task = asyncio.create_task(classify_and_apply(notification, app))
@@ -192,107 +141,35 @@ def _state(notification: Notification, app, now: datetime.datetime) -> dict:
 
 async def _ask(state: dict) -> tuple[float | None, float | None, str | None]:
     """Return (needs_me, urgency, model) or Nones when the call did not land."""
-    global _api_unusable
-    kind = transport()
-    if kind == "commandcode-api":
-        try:
-            body = await _ask_commandcode_api(state)
-        except Exception as error:
-            # Keep the classification: the CLI login is a valid transport of
-            # its own, and ranking must not be lost to a stale key.
-            _api_unusable = True
-            logger.warning(f"Provider API refused ({error}); using the CLI from here")
-            if cmd_binary() is None:
-                raise
-            body = await _ask_commandcode(state)
-    else:
-        body = await _ask_commandcode(state)
+    body = await _ask_opencode_go(state)
     if body is None:
         return None, None, None
 
     answers = body.get("answers") or {}
     needs_me = _number(answers.get("needs_me"), "noul")
     urgency = _number(answers.get("urgency"), "score")
-    model = body.get("model") or MODEL_BY_TRANSPORT.get(kind, COMMANDCODE_MODEL)
+    model = body.get("model") or OPENCODE_GO_MODEL
     return needs_me, urgency, model
 
 
-async def _ask_commandcode_api(state: dict) -> dict | None:
-    """Provider API: the subscription, over plain HTTP, no subprocess."""
-    api_key = commandcode_api_key()
+async def _ask_opencode_go(state: dict) -> dict | None:
+    """OpenCode Go SystemOne: the Go allowance, over plain HTTP, no subprocess."""
+    api_key = opencode_go_api_key()
     if not api_key:
         return None
     request = {
-        "model": COMMANDCODE_MODEL,
+        "model": OPENCODE_GO_MODEL,
         "state": state,
         "questions": _questions(),
     }
-    async with httpx.AsyncClient(timeout=PROVIDER_TIMEOUT_SECONDS) as client:
+    async with httpx.AsyncClient(timeout=OPENCODE_GO_TIMEOUT_SECONDS) as client:
         response = await client.post(
-            PROVIDER_ENDPOINT,
-            headers={"Authorization": f"Bearer {api_key}"},
+            OPENCODE_GO_ENDPOINT,
+            headers={"Authorization": f"Bearer {api_key}", "User-Agent": "birdeye-jev/1.0"},
             json=request,
         )
         response.raise_for_status()
         return response.json()
-
-
-async def _ask_commandcode(state: dict) -> dict | None:
-    """One headless `cmd` run: the prompt is the request JSON, stdout the answer."""
-    binary = cmd_binary()
-    if binary is None:
-        return None
-
-    environment = dict(os.environ)
-    # The launcher is `#!/usr/bin/env node`, and node lives beside it.
-    environment["PATH"] = str(Path(binary).parent) + os.pathsep + environment.get("PATH", "")
-
-    request = json.dumps({"state": state, "questions": _questions()})
-    async with _commandcode_slot():
-        process = await asyncio.create_subprocess_exec(
-            binary, "-p", request, "-m", COMMANDCODE_MODEL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=environment,
-            cwd=str(Path.home()),
-        )
-        try:
-            stdout, stderr = await asyncio.wait_for(
-                process.communicate(), COMMANDCODE_TIMEOUT_SECONDS
-            )
-        except asyncio.TimeoutError:
-            process.kill()
-            await process.wait()
-            raise
-
-    if process.returncode != 0:
-        raise RuntimeError(
-            f"cmd exited {process.returncode}: {stderr.decode(errors='replace')[:300]}"
-        )
-    # The answer is stdout, but a fresh CLI process can emit a notice before
-    # it, so start decoding at the first object rather than at byte zero.
-    text = stdout.decode(errors="replace")
-    start = text.find("{")
-    if start == -1:
-        raise RuntimeError(f"cmd printed no JSON: {text[:300]!r}")
-    try:
-        value = json.JSONDecoder().raw_decode(text, start)[0]
-    except json.JSONDecodeError as error:
-        raise RuntimeError(f"cmd printed no JSON: {text[:300]!r}") from error
-    if not isinstance(value, dict):
-        raise RuntimeError(f"cmd printed no JSON object: {text[:300]!r}")
-    return value
-
-
-def _commandcode_slot() -> asyncio.Semaphore:
-    """One CLI process at a time — a burst of notifications must not fork a fleet.
-
-    Ranking is not latency-critical: the row is already on screen.
-    """
-    global _cmd_slots
-    if _cmd_slots is None:
-        _cmd_slots = asyncio.Semaphore(1)
-    return _cmd_slots
 
 
 def _number(answer: object, field: str) -> float | None:
