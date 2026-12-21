@@ -803,6 +803,34 @@ class Database:
             logger.error(f"has_similar_chat_event failed: {e}")
             return False
 
+    def has_identical_snippet_recent(
+        self, app_id: str, conversation_key_value: str, snippet_digest: str,
+        event_ts_ms: float, window_ms: float = 5000,
+    ) -> bool:
+        """True when the same snippet was queued in this conversation ±window.
+
+        The extension tracker sometimes captures one message twice through
+        two parse paths (~1s apart, one with an empty sender); sender-blind
+        matching is what catches those pairs.
+        """
+        if not self._usable:
+            return False
+        try:
+            conn = self._connect()
+            rows = conn.execute(
+                "SELECT conversation, snippet FROM chat_events "
+                "WHERE app_id=? AND event_ts >= ? AND event_ts <= ?",
+                (app_id, float(event_ts_ms) - window_ms, float(event_ts_ms) + window_ms),
+            ).fetchall()
+            return any(
+                conversation_key(row["conversation"]) == conversation_key_value
+                and snippet_hash(row["snippet"]) == snippet_digest
+                for row in rows
+            )
+        except sqlite3.Error as e:
+            logger.error(f"has_identical_snippet_recent failed: {e}")
+            return False
+
     def mark_chat_events_read(self, app_id: str, conversation: str) -> int:
         """Mark queued events for one conversation read; returns rows updated."""
         if not self._usable:

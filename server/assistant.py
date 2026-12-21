@@ -182,9 +182,20 @@ def rehydrate() -> None:
 
 def _format_lines(events: list[dict]) -> str:
     lines = []
+    prev_snippet = None
     for event in events:
+        snippet = event.get("snippet") or ""
+        sender = event.get("sender") or ""
+        if snippet and snippet == prev_snippet:
+            # Duplicate capture of the previous line (see ws ingest dedupe);
+            # keep whichever copy named the sender.
+            if lines and ": " in lines[-1] and lines[-1].split(": ", 1)[0].endswith("?") and sender:
+                prefix = "[me] " if event.get("mine") else ""
+                lines[-1] = f"{prefix}{sender}: {snippet}"
+            continue
+        prev_snippet = snippet
         prefix = "[me] " if event.get("mine") else ""
-        lines.append(f"{prefix}{event.get('sender') or '?'}: {event.get('snippet') or ''}")
+        lines.append(f"{prefix}{sender or '?'}: {snippet}")
     return "\n".join(lines)
 
 

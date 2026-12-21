@@ -9,7 +9,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 import room_scope
 import state
 import wm
-from db import db, conversation_key, extension_chat_event_key
+from db import db, conversation_key, extension_chat_event_key, snippet_hash
 from config_loader import config
 from monitor import system_monitor
 from spotify import spotify_listener
@@ -212,6 +212,16 @@ def _ingest_chat_events(app_cfg, events: list):
             app_cfg.id, conversation, sender, event_ts, snippet
         )
         mine = bool(item.get("mine")) or app_cfg.is_self_sender(sender)
+        # One message captured twice through two tracker parse paths lands
+        # ~1s apart, sometimes with an empty sender on one copy; its
+        # dedupe keys differ, so collapse it here by snippet+time instead.
+        if len(snippet) >= 12 and db.has_identical_snippet_recent(
+            app_cfg.id,
+            conversation_key(conversation),
+            snippet_hash(snippet),
+            event_ts,
+        ):
+            continue
         row = db.insert_chat_event(
             app_id=app_cfg.id,
             conversation=conversation,
