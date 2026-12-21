@@ -238,6 +238,49 @@ class Database:
             CREATE INDEX IF NOT EXISTS idx_chat_events_read_at
                 ON chat_events(read_at);
 
+            -- Assistant todos: one row per ask Jev judged worth tracking,
+            -- from chat bursts or Jira mention comments. Probabilities are
+            -- the persisted facts; score/band are derived at read time.
+            CREATE TABLE IF NOT EXISTS assistant_todos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL,
+                title TEXT NOT NULL DEFAULT '',
+                snippet TEXT NOT NULL DEFAULT '',
+                source_type TEXT NOT NULL DEFAULT '',
+                source_ref TEXT NOT NULL DEFAULT '',
+                app_id TEXT NOT NULL DEFAULT '',
+                conversation TEXT NOT NULL DEFAULT '',
+                sender TEXT NOT NULL DEFAULT '',
+                ticket_key TEXT NOT NULL DEFAULT '',
+                url TEXT NOT NULL DEFAULT '',
+                needs_check REAL,
+                needs_solution REAL,
+                urgency REAL,
+                jev_model TEXT,
+                mentions_me INTEGER NOT NULL DEFAULT 0,
+                state TEXT NOT NULL DEFAULT 'open',
+                snooze_until REAL,
+                dedupe_key TEXT NOT NULL UNIQUE,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                acted_at REAL
+            );
+            CREATE INDEX IF NOT EXISTS idx_assistant_todos_state
+                ON assistant_todos(state);
+
+            -- Jira comments already considered by the poller, so a comment
+            -- is judged once even when polls overlap.
+            CREATE TABLE IF NOT EXISTS jira_seen_comments (
+                comment_id TEXT PRIMARY KEY,
+                issue_key TEXT NOT NULL DEFAULT '',
+                seen_at REAL NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS poller_state (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL DEFAULT ''
+            );
+
         """)
 
         # Migration: decision facts on pre-existing notification rows.
@@ -274,6 +317,7 @@ class Database:
             ("mine", "INTEGER NOT NULL DEFAULT 0"),
             ("read_at", "REAL"),
             ("dedupe_key", "TEXT NOT NULL DEFAULT ''"),
+            ("classified_at", "REAL"),
         ]:
             if column not in chat_columns:
                 self._conn.execute(
@@ -863,6 +907,307 @@ class Database:
             logger.error(f"unread_chat_events_by_conversation failed: {e}")
             return {}
 
+    # ── Assistant todos ───────────────────────────────────────────
+
+    def mark_chat_events_classified(self, event_ids: list[int]) -> None:
+        """Mark chat events as consumed by the assistant burst judge."""
+        if not self._usable or not event_ids:
+            return
+        try:
+            conn = self._connect()
+            placeholders = ",".join("?" for _ in event_ids)
+            conn.execute(
+                f"UPDATE chat_events SET classified_at=? WHERE id IN ({placeholders})",
+                (time.time(), *event_ids),
+            )
+            conn.commit()
+        except sqlite3.Error as e:
+            logger.error(f"mark_chat_events_classified failed: {e}")
+
+    def get_unclassified_chat_events(
+        self, app_id: str | None = None, since_received_at: float | None = None,
+        limit: int = 500,
+    ) -> list[dict]:
+        """Events the assistant judge has not consumed yet, oldest message first."""
+        if not self._usable:
+            return []
+        clauses = ["classified_at IS NULL"]
+        params: list = []
+        if app_id:
+            clauses.append("app_id=?")
+            params.append(app_id)
+        if since_received_at is not None:
+            clauses.append("received_at>=?")
+            params.append(since_received_at)
+        try:
+            conn = self._connect()
+            rows = conn.execute(
+                "SELECT id, app_id, conversation, sender, snippet, event_ts, "
+                "received_at, kind, mine, read_at FROM chat_events "
+                f"WHERE {' AND '.join(clauses)} ORDER BY event_ts ASC, id ASC LIMIT ?",
+                (*params, limit),
+            ).fetchall()
+            return [self._row_to_chat_event(row) for row in rows]
+        except sqlite3.Error as e:
+            logger.error(f"get_unclassified_chat_events failed: {e}")
+            return []
+
+    def get_unclassified_for_conversation(
+        self, app_id: str, conv_key: str, limit: int = 500,
+    ) -> list[dict]:
+        """Unjudged events of one conversation, oldest message first.
+
+        Scoped by recency, not by the global oldest-first queue: the
+        pre-feature backlog must never starve a fresh burst.
+        """
+        if not self._usable:
+            return []
+        try:
+            conn = self._connect()
+            rows = conn.execute(
+                "SELECT id, app_id, conversation, sender, snippet, event_ts, "
+                "received_at, kind, mine, read_at FROM chat_events "
+                "WHERE app_id=? AND classified_at IS NULL "
+                "ORDER BY received_at DESC, id DESC LIMIT ?",
+                (app_id, limit),
+            ).fetchall()
+        except sqlite3.Error as e:
+            logger.error(f"get_unclassified_for_conversation failed: {e}")
+            return []
+        picked = [
+            self._row_to_chat_event(row) for row in rows
+            if conversation_key(row["conversation"]) == conv_key
+        ]
+        return sorted(picked, key=lambda e: (e["event_ts"], e["id"]))
+
+    def mark_unclassified_before(self, cutoff_received_at: float) -> int:
+        """Consume backlog older than the cutoff without judging it."""
+        if not self._usable:
+            return 0
+        try:
+            conn = self._connect()
+            cur = conn.execute(
+                "UPDATE chat_events SET classified_at=? "
+                "WHERE classified_at IS NULL AND received_at<?",
+                (time.time(), cutoff_received_at),
+            )
+            conn.commit()
+            return cur.rowcount
+        except sqlite3.Error as e:
+            logger.error(f"mark_unclassified_before failed: {e}")
+            return 0
+
+    def get_classified_context(
+        self, app_id: str, conv_key: str, before_event_ts: float, limit: int = 3,
+    ) -> list[dict]:
+        """The last few already-judged messages of a conversation before a burst."""
+        if not self._usable:
+            return []
+        try:
+            conn = self._connect()
+            rows = conn.execute(
+                "SELECT id, app_id, conversation, sender, snippet, event_ts, "
+                "received_at, kind, mine, read_at FROM chat_events "
+                "WHERE app_id=? AND classified_at IS NOT NULL AND event_ts<? "
+                "ORDER BY event_ts DESC, id DESC LIMIT 30",
+                (app_id, before_event_ts),
+            ).fetchall()
+        except sqlite3.Error as e:
+            logger.error(f"get_classified_context failed: {e}")
+            return []
+        picked = [
+            self._row_to_chat_event(row) for row in rows
+            if conversation_key(row["conversation"]) == conv_key
+        ][:limit]
+        return list(reversed(picked))
+
+    @staticmethod
+    def todo_score(todo: dict) -> tuple[float, str]:
+        """Derived priority: strongest intent × urgency, banded like attention."""
+        check = todo.get("needs_check") or 0.0
+        solve = todo.get("needs_solution") or 0.0
+        urgency = todo.get("urgency") or 0.0
+        score = max(check, solve) * (urgency / 2.0)
+        if todo.get("mentions_me"):
+            score = max(score, 0.5)
+        if score >= 0.6:
+            band = "pinned"
+        elif score >= 0.35:
+            band = "top"
+        elif score >= 0.15:
+            band = "current"
+        else:
+            band = "quiet"
+        return score, band
+
+    def _row_to_todo(self, row: sqlite3.Row) -> dict:
+        todo = {
+            "id": row["id"],
+            "kind": row["kind"],
+            "title": row["title"],
+            "snippet": row["snippet"],
+            "source_type": row["source_type"],
+            "source_ref": row["source_ref"],
+            "app_id": row["app_id"],
+            "conversation": row["conversation"],
+            "sender": row["sender"],
+            "ticket_key": row["ticket_key"],
+            "url": row["url"],
+            "needs_check": row["needs_check"],
+            "needs_solution": row["needs_solution"],
+            "urgency": row["urgency"],
+            "jev_model": row["jev_model"],
+            "mentions_me": bool(row["mentions_me"]),
+            "snooze_until": row["snooze_until"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+            "acted_at": row["acted_at"],
+        }
+        state = row["state"]
+        if state == "snoozed" and row["snooze_until"] and row["snooze_until"] <= time.time():
+            state = "open"
+        todo["state"] = state
+        return todo
+
+    def upsert_todo(self, *, kind: str, title: str, snippet: str, source_type: str,
+                    source_ref: str, app_id: str, conversation: str, sender: str,
+                    ticket_key: str, url: str, needs_check: float,
+                    needs_solution: float, urgency: float, jev_model: str | None,
+                    mentions_me: bool, dedupe_key: str) -> dict | None:
+        """Insert a todo, or refresh the open one for the same ask.
+
+        A repeat ask reopens a done todo (someone is asking again); a
+        dismissed todo stays dismissed — the user already said no to it.
+        """
+        if not self._usable or not dedupe_key:
+            return None
+        try:
+            conn = self._connect()
+            now = time.time()
+            conn.execute(
+                "INSERT INTO assistant_todos (kind, title, snippet, source_type, source_ref, "
+                "app_id, conversation, sender, ticket_key, url, needs_check, "
+                "needs_solution, urgency, jev_model, mentions_me, state, "
+                "dedupe_key, created_at, updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'open', ?, ?, ?) "
+                "ON CONFLICT(dedupe_key) DO UPDATE SET "
+                "kind=excluded.kind, title=excluded.title, snippet=excluded.snippet, "
+                "source_type=excluded.source_type, source_ref=excluded.source_ref, "
+                "app_id=excluded.app_id, conversation=excluded.conversation, "
+                "sender=excluded.sender, ticket_key=excluded.ticket_key, "
+                "url=excluded.url, needs_check=excluded.needs_check, "
+                "needs_solution=excluded.needs_solution, urgency=excluded.urgency, "
+                "jev_model=excluded.jev_model, mentions_me=excluded.mentions_me, "
+                "snooze_until=NULL, updated_at=excluded.updated_at, "
+                "state=CASE WHEN assistant_todos.state='done' THEN 'open' ELSE assistant_todos.state END, "
+                "acted_at=CASE WHEN assistant_todos.state='done' THEN NULL ELSE assistant_todos.acted_at END",
+                (kind, title[:200], snippet[:500], source_type, source_ref[:200],
+                 app_id, conversation[:200], sender[:120], ticket_key, url[:500],
+                 needs_check, needs_solution, urgency, jev_model,
+                 1 if mentions_me else 0, dedupe_key, now, now),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM assistant_todos WHERE dedupe_key=?", (dedupe_key,)
+            ).fetchone()
+            return self._row_to_todo(row) if row else None
+        except sqlite3.Error as e:
+            logger.error(f"upsert_todo failed: {e}")
+            return None
+
+    def get_todos(self, limit: int = 200) -> list[dict]:
+        """All todos, active first by derived score, then newest activity."""
+        if not self._usable:
+            return []
+        try:
+            conn = self._connect()
+            rows = conn.execute(
+                "SELECT * FROM assistant_todos ORDER BY updated_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        except sqlite3.Error as e:
+            logger.error(f"get_todos failed: {e}")
+            return []
+        todos = [self._row_to_todo(row) for row in rows]
+
+        def sort_key(todo: dict):
+            score, _band = self.todo_score(todo)
+            active = todo["state"] == "open"
+            return (0 if active else 1, -score, -todo["updated_at"])
+
+        return sorted(todos, key=sort_key)
+
+    def set_todo_state(self, todo_id: int, state: str,
+                       snooze_until: float | None = None) -> bool:
+        if not self._usable or state not in ("open", "done", "dismissed", "snoozed"):
+            return False
+        try:
+            conn = self._connect()
+            cur = conn.execute(
+                "UPDATE assistant_todos SET state=?, snooze_until=?, acted_at=? WHERE id=?",
+                (state, snooze_until, time.time() if state in ("done", "dismissed") else None, todo_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+        except sqlite3.Error as e:
+            logger.error(f"set_todo_state failed: {e}")
+            return False
+
+    # ── Jira poller bookkeeping ───────────────────────────────────
+
+    def has_jira_comment_seen(self, comment_id: str) -> bool:
+        if not self._usable:
+            return True
+        try:
+            conn = self._connect()
+            row = conn.execute(
+                "SELECT 1 FROM jira_seen_comments WHERE comment_id=?", (str(comment_id),)
+            ).fetchone()
+            return row is not None
+        except sqlite3.Error as e:
+            logger.error(f"has_jira_comment_seen failed: {e}")
+            return True
+
+    def record_jira_comment_seen(self, comment_id: str, issue_key: str) -> None:
+        if not self._usable:
+            return
+        try:
+            conn = self._connect()
+            conn.execute(
+                "INSERT OR IGNORE INTO jira_seen_comments (comment_id, issue_key, seen_at) "
+                "VALUES (?,?,?)",
+                (str(comment_id), issue_key, time.time()),
+            )
+            conn.commit()
+        except sqlite3.Error as e:
+            logger.error(f"record_jira_comment_seen failed: {e}")
+
+    def get_poller_state(self, key: str) -> str | None:
+        if not self._usable:
+            return None
+        try:
+            conn = self._connect()
+            row = conn.execute(
+                "SELECT value FROM poller_state WHERE key=?", (key,)
+            ).fetchone()
+            return row["value"] if row else None
+        except sqlite3.Error as e:
+            logger.error(f"get_poller_state failed: {e}")
+            return None
+
+    def set_poller_state(self, key: str, value: str) -> None:
+        if not self._usable:
+            return
+        try:
+            conn = self._connect()
+            conn.execute(
+                "INSERT INTO poller_state (key, value) VALUES (?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, value),
+            )
+            conn.commit()
+        except sqlite3.Error as e:
+            logger.error(f"set_poller_state failed: {e}")
+
     # ── Payroll changes ───────────────────────────────────────────
 
     def _row_to_payroll_change(self, row: sqlite3.Row) -> PayrollChange:
@@ -1141,6 +1486,15 @@ class Database:
         payroll_cutoff = time.time() - _PAYROLL_RETENTION_SECONDS
         conn.execute(
             "DELETE FROM payroll_changes WHERE seen=1 AND created_at < ?", (payroll_cutoff,)
+        )
+        conn.execute(
+            "DELETE FROM assistant_todos WHERE state IN ('done','dismissed') "
+            "AND acted_at IS NOT NULL AND acted_at < ?",
+            (payroll_cutoff,),
+        )
+        conn.execute(
+            "DELETE FROM jira_seen_comments WHERE seen_at < ?",
+            (time.time() - _DECISION_RETENTION_SECONDS,),
         )
         conn.execute(
             "DELETE FROM payroll_checks WHERE checked_at < ?", (payroll_cutoff,)

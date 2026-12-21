@@ -24,6 +24,8 @@ import state
 from argus_client import argus_client
 from olympus_client import olympus_client
 from hera_client import hera_client
+from jira_client import jira_client
+import assistant
 from ws import router as ws_router, compute_unread
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(name)s: %(message)s")
@@ -221,6 +223,7 @@ async def lifespan(app: FastAPI):
                 if chat_event:
                     from ws import broadcast_state
                     await broadcast_state()
+                    assistant.schedule_chat_burst(app.id, chat_event["conversation"])
                 continue
 
             # Persist to SQLite (native apps, or browser fallback when stale)
@@ -250,6 +253,7 @@ async def lifespan(app: FastAPI):
             if chat_event:
                 from ws import broadcast_state
                 await broadcast_state()
+                assistant.schedule_chat_burst(app.id, chat_event["conversation"])
 
     bridge_task = asyncio.create_task(_bridge_dbus())
 
@@ -300,6 +304,11 @@ async def lifespan(app: FastAPI):
     # Poll Hera for current sprint signals (broadcasts via ws.py)
     await hera_client.start()
 
+    # Poll Jira for comments mentioning the user; judge chat bursts that
+    # were pending when the server last stopped.
+    await jira_client.start()
+    assistant.rehydrate()
+
     # Send initial calendar state to new dashboards
     from ws import broadcast_calendar
     await broadcast_calendar()
@@ -337,6 +346,7 @@ async def lifespan(app: FastAPI):
     await argus_client.stop()
     await olympus_client.stop()
     await hera_client.stop()
+    await jira_client.stop()
 
     await system_monitor.stop()
     await spotify_listener.stop()

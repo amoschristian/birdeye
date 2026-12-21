@@ -15,6 +15,7 @@ from monitor import system_monitor
 from spotify import spotify_listener
 from cal_listener import calendar_listener
 import jev
+import assistant
 from argus_client import argus_client
 from olympus_client import olympus_client
 from hera_client import hera_client
@@ -341,6 +342,17 @@ async def broadcast_hera():
     await _broadcast(_dashboard_conns, hera_client.payload())
 
 
+async def broadcast_todos():
+    """Broadcast the assistant todo list (score-sorted, derived server-side)."""
+    if not _dashboard_conns:
+        return
+    payload = {
+        "type": "todos",
+        "todos": [assistant.todo_payload(todo) for todo in db.get_todos()],
+    }
+    await _broadcast(_dashboard_conns, payload)
+
+
 # The poller calls this after every poll, so a 60s cadence reaches every open
 # dashboard without a second timer in the websocket layer.
 olympus_client.set_on_update(broadcast_olympus)
@@ -444,6 +456,10 @@ async def ws_extension(websocket: WebSocket):
                         f"of {len(events)}"
                     )
                     await broadcast_state()
+                    # The assistant judges bursts, not messages: each new
+                    # event re-arms that conversation's settle timer.
+                    for conversation in {row["conversation"] for row in inserted}:
+                        assistant.schedule_chat_burst(app_cfg.id, conversation)
             elif msg_type == "remove":
                 state.remove_tab(data.get("appId", ""), data.get("tabId", 0))
                 await broadcast_tabs()
@@ -495,6 +511,7 @@ async def ws_dashboard(websocket: WebSocket):
     await broadcast_payroll_changes()
     await broadcast_olympus()
     await broadcast_hera()
+    await broadcast_todos()
 
     try:
         while True:
@@ -608,6 +625,18 @@ async def ws_dashboard(websocket: WebSocket):
                         None,
                     )
                     await asyncio.to_thread(wm.open_url, url, title)
+
+            elif action in ("todo_done", "todo_dismiss", "todo_snooze"):
+                row_id = data.get("id")
+                if isinstance(row_id, int) and not isinstance(row_id, bool):
+                    state_name = {
+                        "todo_done": "done",
+                        "todo_dismiss": "dismissed",
+                        "todo_snooze": "snoozed",
+                    }[action]
+                    snooze_until = time.time() + 86400 if action == "todo_snooze" else None
+                    if db.set_todo_state(row_id, state_name, snooze_until):
+                        await broadcast_todos()
 
             elif action == "olympus_ack":
                 # No client input: the server acknowledges the issue keys its

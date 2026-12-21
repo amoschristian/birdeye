@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'preact/hooks';
 import type {
   AppConfig, TabState, Notification, ChatEvent, MonitorData, SpotifyState,
   CalendarEvent, PayrollChange, ServerMessage, ClientMessage,
-  SpotifyLoopMode, OlympusStatus, HeraStatus, UnreadCounts,
+  SpotifyLoopMode, OlympusStatus, HeraStatus, UnreadCounts, Todo,
 } from '../types';
 import { useSound } from './useSound';
 
@@ -41,6 +41,10 @@ interface UseWebSocketReturn {
   olympusStatus: OlympusStatus | null;
   heraStatus: HeraStatus | null;
   ackOlympus: () => void;
+  todos: Todo[];
+  todoDone: (id: number) => void;
+  todoDismiss: (id: number) => void;
+  todoSnooze: (id: number) => void;
 }
 
 interface PendingFocus {
@@ -70,6 +74,7 @@ export function useWebSocket(host: string): UseWebSocketReturn {
   const [payrollChanges, setPayrollChanges] = useState<PayrollChange[]>([]);
   const [olympusStatus, setOlympusStatus] = useState<OlympusStatus | null>(null);
   const [heraStatus, setHeraStatus] = useState<HeraStatus | null>(null);
+  const [todos, setTodos] = useState<Todo[]>([]);
   const [connected, setConnected] = useState(false);
   const [unreadCounts, setUnreadCounts] = useState<UnreadCounts | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -241,6 +246,8 @@ export function useWebSocket(host: string): UseWebSocketReturn {
             idleTickets: data.idleTickets ?? [],
             error: data.error,
           });
+        } else if (data.type === 'todos') {
+          setTodos(data.todos);
         }
       } catch {
         // ignore malformed messages
@@ -381,5 +388,17 @@ export function useWebSocket(host: string): UseWebSocketReturn {
     sendMessage({ action: 'olympus_ack' });
   }, [sendMessage]);
 
-  return { apps, tabs, notifications, chatEvents, payrollChanges, monitorData, spotifyData, calendarEvents, connected, unreadCounts, soundMuted, manualSoundMuted, toggleSoundMuted, setEventSoundMuted, markRead, deleteNotification, markAllRead, clearRead, chatMarkRead, chatMarkAppRead, focusApp, spotifyCommand, switchWorkspace, goToWorkspace, openPayroll, olympusStatus, heraStatus, ackOlympus };
+  const todoDone = useCallback((id: number) => {
+    sendMessage({ action: 'todo_done', id });
+  }, [sendMessage]);
+
+  const todoDismiss = useCallback((id: number) => {
+    sendMessage({ action: 'todo_dismiss', id });
+  }, [sendMessage]);
+
+  const todoSnooze = useCallback((id: number) => {
+    sendMessage({ action: 'todo_snooze', id });
+  }, [sendMessage]);
+
+  return { apps, tabs, notifications, chatEvents, payrollChanges, monitorData, spotifyData, calendarEvents, connected, unreadCounts, soundMuted, manualSoundMuted, toggleSoundMuted, setEventSoundMuted, markRead, deleteNotification, markAllRead, clearRead, chatMarkRead, chatMarkAppRead, focusApp, spotifyCommand, switchWorkspace, goToWorkspace, openPayroll, olympusStatus, heraStatus, ackOlympus, todos, todoDone, todoDismiss, todoSnooze };
 }

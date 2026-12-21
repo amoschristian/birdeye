@@ -152,7 +152,62 @@ async def _ask(state: dict) -> tuple[float | None, float | None, str | None]:
     return needs_me, urgency, model
 
 
-async def _ask_opencode_go(state: dict) -> dict | None:
+def _assistant_questions() -> dict:
+    """Typed intent questions for the todo assistant (see assistant.py).
+
+    `needs_check` — someone wants the recipient to verify or look into
+    something. `needs_solution` — someone wants an answer, fix, root cause,
+    or decision from the recipient. Urgency reuses the notification scale.
+    """
+    urgency = _questions()["urgency"]
+    return {
+        "needs_check": {
+            "type": "noul",
+            "instructions": (
+                "Does `message` ask the recipient personally to check, verify, "
+                "review, or look into something — a ticket, pull request, fix, "
+                "number, or claim? The recipient is the panel owner named in "
+                "`mentions_me`."
+            ),
+        },
+        "needs_solution": {
+            "type": "noul",
+            "instructions": (
+                "Does `message` ask the recipient personally for a solution, "
+                "root cause, decision, fix, or answer they must come up with? "
+                "A question addressed to them ('do you think this is a bug?', "
+                "'can you provide the list?') counts; a status update that "
+                "only informs them does not."
+            ),
+        },
+        "urgency": urgency,
+    }
+
+
+async def classify_assistant(state: dict) -> tuple[float | None, float | None, float | None, str | None]:
+    """Ask the intent questions for one assistant burst.
+
+    Returns (needs_check, needs_solution, urgency, model); Nones when the
+    call did not land (no key, offline, malformed) — the burst is then
+    simply not judged, never held up.
+    """
+    try:
+        body = await _ask_opencode_go(state, _assistant_questions())
+    except Exception as error:
+        logger.info(f"Jev assistant skipped ({type(error).__name__}): {error}")
+        return None, None, None, None
+    if body is None:
+        return None, None, None, None
+    answers = body.get("answers") or {}
+    return (
+        _number(answers.get("needs_check"), "noul"),
+        _number(answers.get("needs_solution"), "noul"),
+        _number(answers.get("urgency"), "score"),
+        body.get("model") or OPENCODE_GO_MODEL,
+    )
+
+
+async def _ask_opencode_go(state: dict, questions: dict | None = None) -> dict | None:
     """OpenCode Go SystemOne: the Go allowance, over plain HTTP, no subprocess."""
     api_key = opencode_go_api_key()
     if not api_key:
@@ -160,7 +215,7 @@ async def _ask_opencode_go(state: dict) -> dict | None:
     request = {
         "model": OPENCODE_GO_MODEL,
         "state": state,
-        "questions": _questions(),
+        "questions": questions or _questions(),
     }
     async with httpx.AsyncClient(timeout=OPENCODE_GO_TIMEOUT_SECONDS) as client:
         response = await client.post(

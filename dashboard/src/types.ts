@@ -132,7 +132,8 @@ export type ServerMessage =
   | ServerCalendarMessage
   | ServerPayrollChangesMessage
   | ServerOlympusMessage
-  | ServerHeraMessage;
+  | ServerHeraMessage
+  | ServerTodosMessage;
 
 export interface ClientFocusAction {
   action: 'focus';
@@ -179,7 +180,7 @@ export interface ServerWorkspaceAckMessage {
   success: boolean;
 }
 
-export type ClientMessage = ClientFocusAction | ClientMarkReadAction | ClientNotificationDeleteAction | ClientClearReadAction | ClientMarkAllReadAction | ClientChatMarkReadAction | ClientChatMarkAppReadAction | ClientSwitchWorkspaceAction | ClientSpotifyAction | ClientPayrollOpenAction | ClientOlympusAckAction;
+export type ClientMessage = ClientFocusAction | ClientMarkReadAction | ClientNotificationDeleteAction | ClientClearReadAction | ClientMarkAllReadAction | ClientChatMarkReadAction | ClientChatMarkAppReadAction | ClientSwitchWorkspaceAction | ClientSpotifyAction | ClientPayrollOpenAction | ClientOlympusAckAction | ClientTodoAction;
 
 // ── Monitor types ─────────────────────────────────────────────────
 
@@ -384,3 +385,43 @@ export interface HeraStatus {
 }
 
 export type ServerHeraMessage = HeraStatus & { type: 'hera_status' };
+
+// ── Assistant todos ───────────────────────────────────────────────
+
+/** One ask Jev judged worth tracking, from a chat burst or a Jira mention. */
+export interface Todo {
+  id: number;
+  kind: 'check' | 'solve';
+  title: string;
+  snippet: string;
+  source_type: 'chat' | 'jira_comment' | string;
+  source_ref: string;
+  app_id: string;
+  conversation: string;
+  sender: string;
+  ticket_key: string;
+  url: string;
+  needs_check: number | null;
+  needs_solution: number | null;
+  urgency: number | null;
+  jev_model: string | null;
+  mentions_me: boolean;
+  state: 'open' | 'done' | 'dismissed' | 'snoozed';
+  snooze_until: number | null;
+  created_at: number;
+  updated_at: number;
+  acted_at: number | null;
+  // Priority derived server-side from the stored probabilities.
+  attention_score: number;
+  attention_band: 'pinned' | 'top' | 'current' | 'quiet';
+}
+
+export interface ServerTodosMessage {
+  type: 'todos';
+  todos: Todo[];
+}
+
+export interface ClientTodoAction {
+  action: 'todo_done' | 'todo_dismiss' | 'todo_snooze';
+  id: number;
+}

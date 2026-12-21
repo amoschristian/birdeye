@@ -16,6 +16,10 @@
     "url": "http://127.0.0.1:6006",
     "intervalSeconds": 300
   },
+  "jira": {
+    "enabled": true,
+    "intervalSeconds": 120
+  },
   "apps": {
     "calendar": {
       "name": "Calendar",

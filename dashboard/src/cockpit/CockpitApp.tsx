@@ -19,6 +19,7 @@ import { PayrollScreen } from './components/PayrollScreen';
 import { PayrollDetailScreen } from './components/PayrollDetailScreen';
 import { groupPayroll, type PayrollGroup } from '../utils/payrollGroups';
 import { CalendarScreen } from './components/CalendarScreen';
+import { TodosScreen } from './components/TodosScreen';
 import { StatusBar, type Condition } from './components/StatusBar';
 import { MediaDrawer } from './components/MediaDrawer';
 import { Toast } from './components/Toast';
@@ -47,6 +48,10 @@ export function CockpitApp() {
     olympusStatus,
     heraStatus,
     ackOlympus,
+    todos,
+    todoDone,
+    todoDismiss,
+    todoSnooze,
     spotifyData,
     calendarEvents,
     connected,
@@ -103,8 +108,15 @@ export function CockpitApp() {
   const serverPrimaryUnread = unreadCounts?.primaryUnreadByApp
     ? Object.values(unreadCounts.primaryUnreadByApp).some((count) => count > 0)
     : false;
+  const hasPinnedTodo = todos.some(
+    (todo) => todo.state === 'open' && todo.attention_band === 'pinned'
+  );
   const condition: Condition =
-    priority.length > 0 ? 'red' : primaryUnread.length > 0 || serverPrimaryUnread ? 'warn' : 'ok';
+    priority.length > 0 || hasPinnedTodo
+      ? 'red'
+      : primaryUnread.length > 0 || serverPrimaryUnread
+        ? 'warn'
+        : 'ok';
 
   const chatApps = useMemo(() => apps.filter((app) => app.type === 'browser'), [apps]);
   const serverPrimary = unreadCounts?.primaryUnreadByApp ?? unreadCounts?.unreadByApp ?? null;
@@ -256,6 +268,18 @@ export function CockpitApp() {
     showToast('Payroll errors acknowledged');
   };
 
+  // Opening the chat a todo came from marks its queued events read (the ask
+  // is now in front of the user) but never completes the todo itself.
+  const handleOpenTodoChat = async (todo: (typeof todos)[number]) => {
+    showToast('Opening chat');
+    const success = await focusApp(todo.app_id, undefined, todo.conversation || undefined);
+    if (!success) {
+      showToast('Could not open chat');
+      return;
+    }
+    if (todo.conversation) chatMarkRead(todo.app_id, todo.conversation);
+  };
+
   return (
     <div class="viewport">
       <div
@@ -285,10 +309,24 @@ export function CockpitApp() {
               payrollGroups={payrollGroups}
               olympusStatus={olympusStatus}
               heraStatus={heraStatus}
+              todos={todos}
               onOpenApp={handleOpenApp}
               onMarkChannelRead={handleMarkChannelRead}
               onOpenPullRequest={handleOpenPullRequest}
               onAckOlympus={handleAckOlympus}
+              onOpenTodos={() => handleSelectScreen('todos')}
+            />
+          )}
+
+          {screen === 'todos' && (
+            <TodosScreen
+              todos={todos}
+              apps={apps}
+              onBack={() => handleSelectScreen('home')}
+              onOpenChat={handleOpenTodoChat}
+              onDone={todoDone}
+              onDismiss={todoDismiss}
+              onSnooze={todoSnooze}
             />
           )}
 

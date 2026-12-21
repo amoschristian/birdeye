@@ -7,6 +7,7 @@ import type {
   OlympusStatus,
   PayrollChange,
   TabState,
+  Todo,
   UnreadCounts,
 } from '../../types';
 import { buildAppInboxes } from '../../utils/appInbox';
@@ -23,10 +24,12 @@ interface Props {
   payrollGroups: PayrollGroup[];
   olympusStatus: OlympusStatus | null;
   heraStatus: HeraStatus | null;
+  todos: Todo[];
   onOpenApp: (appId: string, notification?: Notification | null) => void;
   onMarkChannelRead: (appId: string, notification?: Notification | null) => void;
   onOpenPullRequest: (change: PayrollChange) => void;
   onAckOlympus: () => void;
+  onOpenTodos: () => void;
 }
 
 const ISO_MARKS = /[\u2068\u2069]/g;
@@ -290,10 +293,12 @@ export function HomeScreen({
   payrollGroups,
   olympusStatus,
   heraStatus,
+  todos,
   onOpenApp,
   onMarkChannelRead,
   onOpenPullRequest,
   onAckOlympus,
+  onOpenTodos,
 }: Props) {
   const channelApps = useMemo(
     () => apps.filter((app) => app.id !== 'calendar'),
@@ -374,7 +379,7 @@ export function HomeScreen({
   // Severity per source: alert = act now, warn = waiting on you, ok = calm,
   // muted = unreachable. Space and colour follow this, not the other way round.
   type Tone = 'alert' | 'warn' | 'ok' | 'muted';
-  type SourceId = 'olympus' | 'hera' | 'argus';
+  type SourceId = 'olympus' | 'hera' | 'argus' | 'todos';
 
   const olympusTone: Tone = !olympusAvailable
     ? 'muted'
@@ -394,9 +399,25 @@ export function HomeScreen({
         : 'ok';
   const argusTone: Tone = awaitingCount > 0 ? 'warn' : 'ok';
 
+  // Todos arrive score-sorted from the server; the first open one is the top ask.
+  const activeTodos = todos.filter((todo) => todo.state === 'open');
+  const topTodo = activeTodos[0] ?? null;
+  const todosTone: Tone =
+    activeTodos.some((todo) => todo.attention_band === 'pinned')
+      ? 'alert'
+      : activeTodos.length > 0
+        ? 'warn'
+        : 'ok';
+
   // Only red states open the detail region by themselves; a tap opens any other.
   const autoFocus: SourceId | null =
-    olympusTone === 'alert' ? 'olympus' : heraTone === 'alert' ? 'hera' : null;
+    olympusTone === 'alert'
+      ? 'olympus'
+      : heraTone === 'alert'
+        ? 'hera'
+        : todosTone === 'alert'
+          ? 'todos'
+          : null;
   const [picked, setPicked] = useState<SourceId | null>(null);
   const focus: SourceId | null = picked ?? autoFocus;
   const toggle = (id: SourceId) => setPicked(focus === id ? null : id);
@@ -437,7 +458,8 @@ export function HomeScreen({
     value: string;
     tone: Tone;
     line: string;
-    url: string;
+    url?: string;
+    onOpen?: () => void;
   }[] = [
     {
       id: 'olympus',
@@ -463,11 +485,20 @@ export function HomeScreen({
       line: heraLine,
       url: 'http://127.0.0.1:6006/',
     },
+    {
+      id: 'todos',
+      name: 'Todos',
+      value: String(activeTodos.length),
+      tone: todosTone,
+      line: topTodo ? cleanText(topTodo.title) : 'Nothing tracking',
+      onOpen: onOpenTodos,
+    },
   ];
   const tileUnit: Record<SourceId, string> = {
     olympus: 'PROD',
     argus: 'review',
     hera: 'open',
+    todos: 'open',
   };
 
   return (
@@ -499,7 +530,7 @@ export function HomeScreen({
               <button
                 type="button"
                 class="pulse__open"
-                onClick={() => openExternal(tile.url)}
+                onClick={() => (tile.onOpen ? tile.onOpen() : openExternal(tile.url ?? ''))}
                 aria-label={`Open ${tile.name}`}
                 title={`Open ${tile.name}`}
               >
@@ -654,6 +685,55 @@ export function HomeScreen({
                     </ul>
                   </>
                 )}
+              </>
+            )}
+
+            {focus === 'todos' && (
+              <>
+                <div class="focus-head">
+                  <h2>Todos</h2>
+                  <span class="focus-sub">{activeTodos.length} open</span>
+                  <button
+                    type="button"
+                    class="ack-btn focus-head__act"
+                    onClick={onOpenTodos}
+                    aria-label="Open the full todo list"
+                  >
+                    Open list
+                  </button>
+                </div>
+                <ul class="focus-list">
+                  {activeTodos.length === 0 ? (
+                    <li class="src-empty">Nothing tracking</li>
+                  ) : (
+                    activeTodos.slice(0, 3).map((todo) => (
+                      <li key={todo.id}>
+                        <button
+                          type="button"
+                          class="pr-row"
+                          onClick={onOpenTodos}
+                          aria-label={`${todo.kind === 'solve' ? 'Solve' : 'Check'}: ${cleanText(todo.title)}`}
+                        >
+                          <span class="pr-row__text">
+                            <span class="pr-row__title">
+                              <span>{cleanText(todo.title)}</span>
+                              {todo.ticket_key && (
+                                <span class="pr-row__num">{todo.ticket_key}</span>
+                              )}
+                            </span>
+                            <span class="pr-row__meta">
+                              {(todo.kind === 'solve' ? 'SOLVE' : 'CHECK')} ·{' '}
+                              {todo.source_type === 'jira_comment'
+                                ? 'Jira'
+                                : cleanText(todo.conversation)} ·{' '}
+                              {formatRelativeTime(todo.updated_at)}
+                            </span>
+                          </span>
+                        </button>
+                      </li>
+                    ))
+                  )}
+                </ul>
               </>
             )}
           </section>

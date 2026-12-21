@@ -2902,7 +2902,7 @@
 
   .pulse-row {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 8px;
     min-width: 0;
   }
@@ -3014,6 +3014,60 @@
   }
 
   .focus-region--olympus { border-color: var(--alert); }
+
+  /* Assistant todos: intent chip + detail actions. */
+  .todo-kind {
+    flex: none;
+    align-self: center;
+    min-width: 64px;
+    padding: 6px 8px;
+    border: 1px solid var(--edge);
+    border-radius: 6px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-align: center;
+    color: var(--amber);
+  }
+
+  .todo-kind--solve { color: var(--warn); border-color: var(--warn); }
+  .todo-kind--check { color: var(--amber); }
+
+  .todo-detail {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 8px 4px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--edge-hi) transparent;
+  }
+
+  .todo-detail__snippet {
+    margin: 0;
+    font-size: 17px;
+    line-height: 1.5;
+    color: var(--ink);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .todo-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: auto;
+  }
+
+  .todo-action {
+    min-height: 52px;
+    padding: 10px 18px;
+    font-size: 16px;
+  }
 
   .focus-head {
     display: flex;
