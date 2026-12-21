@@ -56,6 +56,7 @@ export interface AppConfig {
   enabled: boolean;
   unread: number; // server unreadByApp when present, else local unread-row count
   roomGroups?: RoomGroupConfig[];
+  selfSenders?: string[]; // owner's own sender names, for filtering own messages out of previews
 }
 
 export interface Notification {

@@ -142,6 +142,7 @@ class Config:
                 "sound": a.sound,
                 "enabled": a.enabled,
                 "roomGroups": a.roomGroups,
+                "selfSenders": a.selfSenders,
             }
             for a in self.get_enabled()
         ]

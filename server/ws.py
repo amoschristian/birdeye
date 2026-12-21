@@ -152,6 +152,10 @@ def _ingest_chat_snippets(app_cfg, data: dict):
         if not snippet or not conversation:
             continue
         sender = str(item.get("sender") or "").strip()
+        # The newest snippet in an unread conversation can be the owner's own
+        # reply; that is not a notification and must not create a row (or a Jev call).
+        if app_cfg.is_self_sender(sender):
+            continue
         key = _conversation_dedupe_key(app_cfg.id, conversation, sender, snippet)
         if key in seen_keys:
             continue

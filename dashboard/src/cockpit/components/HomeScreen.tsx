@@ -35,6 +35,15 @@ function cleanText(value: string): string {
   return value.replace(ISO_MARKS, '').replace(/\s+/g, ' ').trim();
 }
 
+/** The owner's own sender names for an app (exact match, case-insensitive — mirrors the server). */
+function isSelfSender(app: AppConfig, sender: string): boolean {
+  const cleaned = cleanText(sender).toLowerCase();
+  if (!cleaned) return false;
+  return (app.selfSenders ?? []).some(
+    (name) => cleanText(name).toLowerCase() === cleaned
+  );
+}
+
 function openExternal(url: string) {
   window.open(url, '_blank', 'noopener,noreferrer');
 }
@@ -59,7 +68,8 @@ interface Preview {
   ts: number;
 }
 
-function snapshotPreview(tabs: TabState[], appId: string): Preview | null {
+function snapshotPreview(tabs: TabState[], app: AppConfig): Preview | null {
+  const appId = app.id;
   const snapshots = tabs
     .filter((tab) => tab.app_id === appId && tab.chat_updated_at != null)
     .sort((a, b) => (b.chat_updated_at ?? 0) - (a.chat_updated_at ?? 0));
@@ -71,7 +81,10 @@ function snapshotPreview(tabs: TabState[], appId: string): Preview | null {
       conversation,
       snippet: cleanText(conversation.snippet ?? ''),
     }))
-    .filter((entry) => entry.snippet.length > 0);
+    .filter(
+      (entry) =>
+        entry.snippet.length > 0 && !isSelfSender(app, entry.conversation.sender ?? '')
+    );
   if (withSnippet.length === 0) return null;
 
   const freshest = [...withSnippet].sort((a, b) => {
@@ -92,13 +105,16 @@ function snapshotPreview(tabs: TabState[], appId: string): Preview | null {
 }
 
 function chatEventPreview(events: ChatEvent[], appId: string): Preview | null {
+  // Own messages never preview: if everything recent is mine, fall through to
+  // the snapshot/notification previews instead of showing my own words back.
   const appEvents = events.filter(
-    (event) => event.app_id === appId && cleanText(event.snippet).length > 0
+    (event) =>
+      event.app_id === appId && !event.mine && cleanText(event.snippet).length > 0
   );
   if (appEvents.length === 0) return null;
 
   const sorted = [...appEvents].sort((a, b) => b.event_ts - a.event_ts);
-  const event = sorted.find((candidate) => !candidate.mine) ?? sorted[0];
+  const event = sorted[0];
 
   const snippet = cleanText(event.snippet);
   const sender = cleanText(event.sender);
@@ -301,10 +317,14 @@ export function HomeScreen({
       .filter((notification) => notification.app_id === app.id && !notification.room_scope)
       .sort((a, b) => b.created_at - a.created_at);
     const newestRow = primary[0] ?? null;
-    const previewRow = primary.find((notification) => !isReactionOnly(notification)) ?? newestRow;
+    const previewRow =
+      primary.find(
+        (notification) =>
+          !isReactionOnly(notification) && !isSelfSender(app, notificationSender(notification))
+      ) ?? null;
     const preview =
       chatEventPreview(chatEvents, app.id) ??
-      snapshotPreview(tabs, app.id) ??
+      snapshotPreview(tabs, app) ??
       (previewRow ? notificationPreview(previewRow) : null);
     const newestUnread = [...inbox.unread].sort((a, b) => b.created_at - a.created_at)[0] ?? null;
     const roomCount = Object.entries(unreadCounts?.unreadByRoom ?? {})
