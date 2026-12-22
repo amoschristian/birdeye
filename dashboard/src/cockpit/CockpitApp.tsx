@@ -19,7 +19,7 @@ import { PayrollScreen } from './components/PayrollScreen';
 import { PayrollDetailScreen } from './components/PayrollDetailScreen';
 import { groupPayroll, type PayrollGroup } from '../utils/payrollGroups';
 import { CalendarScreen } from './components/CalendarScreen';
-import { TodosScreen } from './components/TodosScreen';
+import { TodosModal } from './components/TodosModal';
 import { StatusBar, type Condition } from './components/StatusBar';
 import { MediaDrawer } from './components/MediaDrawer';
 import { Toast } from './components/Toast';
@@ -78,6 +78,8 @@ export function CockpitApp() {
   const [selectedTicket, setSelectedTicket] = useState<string | null>(null);
   const [planPage, setPlanPage] = useState(0);
   const [mediaOpen, setMediaOpen] = useState(false);
+  const [todosModal, setTodosModal] = useState<{ mode: 'add' } | { mode: 'detail'; todoId: number } | null>(null);
+  const modalTodo = todosModal?.mode === 'detail' ? todos.find((t) => t.id === todosModal.todoId) ?? null : null;
   const [toast, setToast] = useState<string | null>(null);
 
   const toastTimer = useRef<number | null>(null);
@@ -315,23 +317,7 @@ export function CockpitApp() {
               onMarkChannelRead={handleMarkChannelRead}
               onOpenPullRequest={handleOpenPullRequest}
               onAckOlympus={handleAckOlympus}
-              onOpenTodos={() => handleSelectScreen('todos')}
-            />
-          )}
-
-          {screen === 'todos' && (
-            <TodosScreen
-              todos={todos}
-              apps={apps}
-              onBack={() => handleSelectScreen('home')}
-              onOpenChat={handleOpenTodoChat}
-              onDone={todoDone}
-              onDismiss={todoDismiss}
-              onSnooze={todoSnooze}
-              onAdd={(title, kind) => {
-                todoAdd(title, kind);
-                showToast('Todo added');
-              }}
+              onOpenTodo={(todoId) => setTodosModal({ mode: 'detail', todoId })}
             />
           )}
 
@@ -391,6 +377,27 @@ export function CockpitApp() {
             ))}
 
         </main>
+
+        {screen === 'home' && !todosModal && (
+          <button type="button" class="todos-fab" onClick={() => setTodosModal({ mode: 'add' })} aria-label="Add a todo">+</button>
+        )}
+
+        {todosModal && (todosModal.mode === 'add' || modalTodo) && (
+          <TodosModal
+            mode={todosModal.mode}
+            todo={modalTodo}
+            apps={apps}
+            onClose={() => setTodosModal(null)}
+            onOpenChat={handleOpenTodoChat}
+            onDone={todoDone}
+            onDismiss={todoDismiss}
+            onSnooze={todoSnooze}
+            onAdd={(title, kind) => {
+              todoAdd(title, kind);
+              showToast('Todo added');
+            }}
+          />
+        )}
 
         <MediaDrawer
           open={mediaOpen}

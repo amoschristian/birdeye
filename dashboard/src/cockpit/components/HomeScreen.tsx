@@ -29,7 +29,7 @@ interface Props {
   onMarkChannelRead: (appId: string, notification?: Notification | null) => void;
   onOpenPullRequest: (change: PayrollChange) => void;
   onAckOlympus: () => void;
-  onOpenTodos: () => void;
+  onOpenTodo: (todoId: number) => void;
 }
 
 const ISO_MARKS = /[\u2068\u2069]/g;
@@ -298,7 +298,7 @@ export function HomeScreen({
   onMarkChannelRead,
   onOpenPullRequest,
   onAckOlympus,
-  onOpenTodos,
+  onOpenTodo,
 }: Props) {
   const channelApps = useMemo(
     () => apps.filter((app) => app.id !== 'calendar'),
@@ -715,7 +715,7 @@ export function HomeScreen({
                     <button
                       type="button"
                       class={'home-todo-row home-todo-row--' + todo.attention_band}
-                      onClick={onOpenTodos}
+                      onClick={() => onOpenTodo(todo.id)}
                       aria-label={`${todo.kind === 'solve' ? 'Solve' : 'Check'}: ${cleanText(todo.title)}`}
                     >
                       <span class={'todo-kind todo-kind--' + todo.kind}>

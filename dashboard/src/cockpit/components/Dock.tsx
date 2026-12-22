@@ -2,7 +2,7 @@ import type { SpotifyState } from '../../types';
 import { Marquee } from './Marquee';
 import { SpotifyArt } from './SpotifyArt';
 
-export type Screen = 'home' | 'traffic' | 'rooms' | 'plan' | 'payroll' | 'todos';
+export type Screen = 'home' | 'traffic' | 'rooms' | 'plan' | 'payroll';
 
 interface Props {
   screen: Screen;

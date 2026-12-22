@@ -3188,28 +3188,64 @@
     font-size: 16px;
   }
 
-  /* Manual-add modal (Todos screen). Absolute inside .console so it
-     follows the viewport scale like everything else on the panel. */
-  .todo-modal-backdrop {
+  /* Todos modal over Home. Absolute inside .console so it follows the
+     viewport scale like everything else on the panel. The card is a flex
+     column capped at 88% height; .todo-detail below it carries
+     min-height:0 + overflow-y:auto so it shrinks and scrolls instead of
+     pushing the card taller. */
+  .todos-backdrop {
     position: absolute;
     inset: 0;
-    z-index: 40;
+    z-index: 30;
     display: flex;
     align-items: center;
     justify-content: center;
     background: rgba(10, 11, 12, 0.72);
   }
 
-  .todo-modal {
-    width: min(640px, 92%);
+  .todos-modal {
+    width: min(720px, 92%);
+    max-height: 88%;
+    min-height: 0;
+    min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 14px;
-    padding: 18px;
+    gap: 10px;
+    padding: 14px 16px;
     background: var(--panel);
     border: 1px solid var(--edge-hi);
     border-radius: 10px;
   }
+
+  .todos-modal__head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 56px;
+    min-width: 0;
+  }
+
+  .todos-modal .detail-head { flex: none; }
+
+  .todos-fab {
+    position: absolute;
+    right: 16px;
+    bottom: 70px;   /* clears the 56px strip + gap below .screens */
+    z-index: 20;
+    width: 60px;
+    height: 60px;
+    display: grid;
+    place-items: center;
+    background: var(--panel);
+    border: 1px solid var(--edge-hi);
+    border-radius: 12px;
+    color: var(--amber);
+    font-size: 30px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .todos-fab:active { background: var(--panel-hi); }
 
   .todo-modal__title {
     font-size: 19px;
