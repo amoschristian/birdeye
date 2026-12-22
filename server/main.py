@@ -8,7 +8,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from config_loader import config
@@ -26,6 +26,7 @@ from olympus_client import olympus_client
 from hera_client import hera_client
 from jira_client import jira_client
 import assistant
+import tts
 from ws import router as ws_router, compute_unread
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(name)s: %(message)s")
@@ -401,6 +402,21 @@ async def get_chat_events(limit: int = 100):
 async def get_unread():
     """Return server-computed unread counts by app and configured room group."""
     return compute_unread()
+
+
+@app.get("/api/todos/{todo_id}/speech")
+async def get_todo_speech(todo_id: int):
+    """Return the todo title spoken by local Piper TTS (cached on disk)."""
+    todo = next((t for t in db.db.get_todos() if t.get("id") == todo_id), None)
+    if todo is None or todo.get("state") not in ("pending", "open"):
+        return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
+    title = (todo.get("title") or "").strip()[:200]
+    if not title:
+        return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
+    path = await asyncio.to_thread(tts.synthesize, title)
+    if path is None:
+        return JSONResponse({"ok": False, "error": "tts_unavailable"}, status_code=503)
+    return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "max-age=300"})
 
 
 @app.post("/api/control")

@@ -16,6 +16,7 @@ from spotify import spotify_listener
 from cal_listener import calendar_listener
 import jev
 import assistant
+import tts
 from argus_client import argus_client
 from olympus_client import olympus_client
 from hera_client import hera_client
@@ -361,9 +362,11 @@ async def broadcast_todos():
     """Broadcast the assistant todo list (score-sorted, derived server-side)."""
     if not _dashboard_conns:
         return
+    todos = db.get_todos()
+    tts.announce_pending(todos)
     payload = {
         "type": "todos",
-        "todos": [assistant.todo_payload(todo) for todo in db.get_todos()],
+        "todos": [assistant.todo_payload(todo) for todo in todos],
     }
     await _broadcast(_dashboard_conns, payload)
 

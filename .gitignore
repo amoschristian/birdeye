@@ -8,6 +8,7 @@ birdeye.db
 server/birdeye.db
 server/birdeye.db-shm
 server/birdeye.db-wal
+server/tts_cache/
 
 # Impeccable design artifacts
 .pi/

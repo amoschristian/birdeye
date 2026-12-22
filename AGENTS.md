@@ -114,6 +114,7 @@ server/
 ├── argus_client.py        # polls Argus /api/prs, mirrors into payroll_changes
 ├── olympus_client.py      # polls Olympus /api/issues for active payroll errors
 ├── hera_client.py         # polls Hera sprint current/stale/handoff-gaps
+├── tts.py                 # Piper TTS synthesis (cached WAVs in tts_cache/) + server-side beep+voice announcer (paplay to default sink; `tts.sink` overrides; optional `tts.fx` ffmpeg post-processing on the alert path only; ducks the Spotify stream via pactl during the alert when `tts.duckSpotify`) for new pending todos
 ├── .env.example           # OPENCODE_API_KEY template (copy to .env, gitignored)
 └── requirements.txt       # fastapi, uvicorn, websockets, dbus-python, psutil, httpx
 
@@ -245,6 +246,7 @@ Server→Dashboard:
 - `{type:'olympus_status', available, url, range, payroll, issues, occurrences, events, by_severity, unacked_issues, unacked_occurrences, unacked_by_env, unacked_items, top_issue, last_seen, checked_at, error}` — Olympus payroll-error status (unacked_by_env/unacked_items added for Home's PROD rows)
 - `{type:'hera_status', available, sprintName, sprintDay, sprintTotal, stuckCount, handoffGaps, idleTickets, error}` — Hera sprint signals (broadcast on poll and dashboard connect)
 - `{type:'workspace_ack', workspace, success}` — workspace switch result
+- `GET /api/todos/{id}/speech` — todo title spoken by local Piper TTS as WAV (404 if unknown/not pending-or-open, 503 if TTS unavailable). When a new pending todo appears in a `todos` broadcast, the server plays the `todo.mp3` beep then the Piper-spoken title via `paplay` to the system default sink (`tts.sink` config overrides when non-empty); the dashboard popup is visual-only
 
 ## Chat event queue
 

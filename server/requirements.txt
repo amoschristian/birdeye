@@ -4,3 +4,4 @@ websockets
 dbus-python  # python3-dbus apt package (sudo apt install python3-dbus)
 psutil
 httpx
+piper-tts  # warm in-process TTS in server/tts.py; CLI fallback if absent

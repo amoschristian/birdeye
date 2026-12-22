@@ -52,6 +52,18 @@ class OlympusConfig:
 
 
 @dataclass
+class TtsConfig:
+    """Local Piper text-to-speech for spoken todo proposals."""
+
+    enabled: bool = False
+    voice: str = "en_US-bryce-medium"
+    binary: str = ""
+    sink: str = ""
+    fx: bool = False
+    duck_spotify: bool = False
+
+
+@dataclass
 class ArgusConfig:
     """Where Birdeye reads its payroll pull requests from (Argus)."""
 
@@ -66,6 +78,7 @@ class Config:
         self.apps: dict[str, AppConfig] = {}
         self.argus: ArgusConfig | None = None
         self.olympus: OlympusConfig | None = None
+        self.tts: TtsConfig | None = None
 
     def load(self):
         try:
@@ -76,6 +89,7 @@ class Config:
             self.apps = {}
             self.argus = None
             self.olympus = None
+            self.tts = None
             return
 
         argus = raw.get("argus")
@@ -96,6 +110,18 @@ class Config:
                 intervalSeconds=int(olympus.get("intervalSeconds", 60)),
                 range=olympus.get("range", "24h"),
                 env=olympus.get("env", "prod,uat"),
+            )
+
+        tts = raw.get("tts")
+        self.tts = TtsConfig()
+        if isinstance(tts, dict):
+            self.tts = TtsConfig(
+                enabled=tts.get("enabled", False),
+                voice=tts.get("voice", "en_US-bryce-medium"),
+                binary=tts.get("binary", ""),
+                sink=tts.get("sink", ""),
+                fx=bool(tts.get("fx", False)),
+                duck_spotify=bool(tts.get("duckSpotify", False)),
             )
 
         apps_raw = raw.get("apps", {})

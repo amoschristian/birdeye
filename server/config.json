@@ -20,6 +20,14 @@
     "enabled": true,
     "intervalSeconds": 120
   },
+  "tts": {
+    "enabled": true,
+    "voice": "en_GB-alan-medium",
+    "binary": "/home/blackhawk/.local/bin/piper",
+    "sink": "",
+    "fx": true,
+    "duckSpotify": true
+  },
   "apps": {
     "calendar": {
       "name": "Calendar",
