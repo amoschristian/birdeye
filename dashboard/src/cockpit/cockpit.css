@@ -3252,6 +3252,34 @@
     border-radius: 10px;
   }
 
+  .meeting-prompt {
+    width: min(560px, 92%);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px;
+    background: var(--panel);
+    border: 1px solid var(--edge-hi);
+    border-radius: 10px;
+  }
+
+  .meeting-prompt__title {
+    font-size: 19px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  .meeting-prompt__line {
+    font-size: 15px;
+    color: var(--faint);
+  }
+
+  .meeting-prompt__actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+  }
+
   .todos-modal__head {
     flex: none;
     display: flex;

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { CalendarEvent } from '../../types';
-import { pad } from '../helpers';
+import { clockTime, pad } from '../helpers';
 import { ScheduleMarquee } from './ScheduleMarquee';
 
 export type Condition = 'red' | 'warn' | 'ok';
@@ -29,6 +29,11 @@ export function StatusBar({
     return () => clearInterval(interval);
   }, []);
 
+  const nowMs = now.getTime();
+  const ongoing = events
+    .filter((event) => event.start * 1000 <= nowMs && nowMs < event.end * 1000)
+    .sort((a, b) => a.start - b.start)[0];
+
   return (
     <header class="status">
       <div class="status__left">
@@ -48,6 +53,14 @@ export function StatusBar({
 
         {!connected && <span class="status__item status__item--alert">OFFLINE</span>}
       </div>
+
+      {ongoing && (
+        <span class="next-event is-now" role="status">
+          <span class="next-event__label">Now</span>
+          <span class="next-event__time">until {clockTime(ongoing.end)}</span>
+          <span class="next-event__name">{ongoing.summary}</span>
+        </span>
+      )}
 
       <ScheduleMarquee events={events} />
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useWebSocket } from '../hooks/useWebSocket';
-import type { Notification, PayrollChange } from '../types';
+import type { CalendarEvent, Notification, PayrollChange } from '../types';
 import {
   appOf,
   isPriority,
@@ -21,6 +21,7 @@ import { groupPayroll, type PayrollGroup } from '../utils/payrollGroups';
 import { CalendarScreen } from './components/CalendarScreen';
 import { TodosModal } from './components/TodosModal';
 import { StatusBar, type Condition } from './components/StatusBar';
+import { MeetingMutePrompt } from './components/MeetingMutePrompt';
 import { MediaDrawer } from './components/MediaDrawer';
 import { Toast } from './components/Toast';
 
@@ -59,6 +60,7 @@ export function CockpitApp() {
     connected,
     unreadCounts,
     soundMuted,
+    setEventSoundMuted,
     toggleSoundMuted,
     markRead,
     markAllRead,
@@ -100,6 +102,47 @@ export function CockpitApp() {
       if (toastTimer.current) clearTimeout(toastTimer.current);
     };
   }, []);
+
+  const [tickNow, setTickNow] = useState(() => Date.now());
+  const [promptEvent, setPromptEvent] = useState<CalendarEvent | null>(null);
+  const [meetingMuteUntil, setMeetingMuteUntil] = useState<number | null>(null);
+  const promptedKeysRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const interval = setInterval(() => setTickNow(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    const next = calendarEvents
+      .filter((event) => event.start * 1000 > tickNow)
+      .sort((a, b) => a.start - b.start)[0];
+    if (next) {
+      const msLeft = next.start * 1000 - tickNow;
+      const key = `${next.id}|${next.start}`;
+      if (msLeft > 0 && msLeft <= 30000 && !promptedKeysRef.current.has(key)) {
+        promptedKeysRef.current.add(key);
+        setPromptEvent(next);
+      }
+    }
+    if (promptEvent && tickNow >= promptEvent.start * 1000) {
+      setPromptEvent(null);
+    }
+    if (meetingMuteUntil !== null && tickNow / 1000 >= meetingMuteUntil) {
+      setEventSoundMuted(false);
+      setMeetingMuteUntil(null);
+    }
+  }, [tickNow, calendarEvents, promptEvent, meetingMuteUntil, setEventSoundMuted]);
+
+  const handleMuteForMeeting = () => {
+    if (!promptEvent) return;
+    setEventSoundMuted(true);
+    setMeetingMuteUntil(promptEvent.end);
+    setPromptEvent(null);
+    showToast('Muted for this meeting');
+  };
+
+  const handleKeepSetting = () => setPromptEvent(null);
 
   const unread = useMemo(
     () => notifications.filter((notification) => !notification.is_read),
@@ -410,6 +453,16 @@ export function CockpitApp() {
             onAccept={(id) => { todoAccept(id); showToast('Todo added'); }}
             onOpenChat={handleOpenTodoChat} onDone={todoDone} onDismiss={todoDismiss}
             onSnooze={todoSnooze} onAdd={(title, kind) => { todoAdd(title, kind); showToast('Todo added'); }} />
+        )}
+
+        {promptEvent && (
+          <MeetingMutePrompt
+            event={promptEvent}
+            secondsLeft={Math.max(0, Math.round((promptEvent.start * 1000 - tickNow) / 1000))}
+            soundMuted={soundMuted}
+            onMuteForMeeting={handleMuteForMeeting}
+            onKeepCurrentSetting={handleKeepSetting}
+          />
         )}
 
         <MediaDrawer

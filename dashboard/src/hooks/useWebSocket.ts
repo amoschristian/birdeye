@@ -293,6 +293,11 @@ export function useWebSocket(host: string): UseWebSocketReturn {
 
   const isOpen = useCallback(() => wsRef.current?.readyState === WebSocket.OPEN, []);
 
+  useEffect(() => {
+    if (!connected || !isOpen()) return;
+    sendMessage({ action: 'sound_muted', muted: soundMuted });
+  }, [soundMuted, connected, sendMessage, isOpen]);
+
   const markRead = useCallback((id: number) => {
     if (!isOpen()) return;
     sendMessage({ action: 'mark_read', id });

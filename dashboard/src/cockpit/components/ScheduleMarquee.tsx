@@ -27,17 +27,14 @@ export function ScheduleMarquee({ events }: Props) {
 
   const todayEvents = useMemo(() => {
     const now = new Date(nowMs);
-    const dayStart = new Date(now);
-    dayStart.setHours(0, 0, 0, 0);
     const dayEnd = new Date(now);
     dayEnd.setHours(23, 59, 59, 999);
-    const startMs = dayStart.getTime();
     const endMs = dayEnd.getTime();
 
     return events
       .filter((event) => {
         const eventStart = event.start * 1000;
-        return eventStart >= startMs && eventStart <= endMs && event.end * 1000 > nowMs;
+        return eventStart <= endMs && event.end * 1000 > nowMs;
       })
       .sort((a, b) => a.start - b.start);
   }, [events, nowMs]);
@@ -51,7 +48,9 @@ export function ScheduleMarquee({ events }: Props) {
       time: clockTime(event.start),
       datetime: new Date(event.start * 1000).toISOString(),
       title: location ? `${event.summary} · ${location}` : event.summary,
-      rel: relativeIn(event.start, nowMs),
+      rel: event.start * 1000 <= nowMs && nowMs < event.end * 1000
+        ? `Now · until ${clockTime(event.end)}`
+        : relativeIn(event.start, nowMs),
     };
   });
 
@@ -82,7 +81,7 @@ export function ScheduleMarquee({ events }: Props) {
       onPointerLeave={() => setHolding(false)}
     >
       <h2 class="sr-only" id="schedule-h">
-        Schedule for the rest of today
+        Schedule for today
       </h2>
       <ul class="sr-only">
         {items.map((item) => (

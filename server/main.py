@@ -203,31 +203,17 @@ async def lifespan(app: FastAPI):
             app_id = app.id
             app_name_display = app.name
 
-            # Browser notifications always feed the persisted chat-event queue.
+            # Browser notifications always feed the persisted chat-event queue
+            # (deduped preview source) and always record a notification row
+            # below — rows are the badge source for browser apps now, so a
+            # fresh extension snapshot must not suppress row creation.
             chat_event = (
                 record_dbus_chat_event(app, notif)
                 if app.type == "browser"
                 else None
             )
 
-            # Extension snapshot is primary for browser apps: when it is fresh,
-            # D-Bus browser notifications no longer create notification rows.
-            fresh_snapshot = (
-                app.type == "browser" and state.has_fresh_snapshot(app.id)
-            )
-            if fresh_snapshot:
-                logger.info(
-                    f"D-Bus browser notif logged (fresh extension snapshot): "
-                    f"app={app_id} summary=\"{notif.get('summary', '')[:40]}\" "
-                    f"chat_event={'yes' if chat_event else 'no'}"
-                )
-                if chat_event:
-                    from ws import broadcast_state
-                    await broadcast_state()
-                    assistant.schedule_chat_burst(app.id, chat_event["conversation"])
-                continue
-
-            # Persist to SQLite (native apps, or browser fallback when stale)
+            # Persist to SQLite
             summary = notif.get("summary", "")
             body = notif.get("body", "")
             is_important = classify_importance(app_id, app_name_display, summary, body)

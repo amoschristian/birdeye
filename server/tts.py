@@ -177,6 +177,14 @@ def synthesize(text: str) -> Path | None:
 _announced: set[int] = set()
 _seeded = False
 _tasks: set[asyncio.Task] = set()
+_muted = False
+
+
+def set_muted(muted: bool) -> None:
+    global _muted
+    if muted != _muted:
+        _muted = muted
+        logger.info(f"tts: muted={muted}")
 
 
 def announce_pending(todos: list[dict]) -> None:
@@ -193,6 +201,9 @@ def announce_pending(todos: list[dict]) -> None:
         for todo in new:
             _announced.add(int(todo["id"]))
         if not new:
+            return
+        if _muted:
+            logger.info("tts: announce_pending skipped, muted")
             return
         loop = asyncio.get_running_loop()
         for todo in new:
@@ -381,6 +392,8 @@ _play_lock = asyncio.Lock()
 
 
 async def _play_alert(title: str) -> None:
+    if _muted:
+        return
     try:
         cfg = config.tts
         if cfg is None or not cfg.enabled:
@@ -392,6 +405,8 @@ async def _play_alert(title: str) -> None:
         sink = str(getattr(cfg, "sink", "") or "")
         sink_args = [f"--device={sink}"] if sink else []
         async with _play_lock:
+            if _muted:
+                return
             ducked = await _duck_spotify()
             try:
                 beep = await asyncio.to_thread(_beep_wav)

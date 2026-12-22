@@ -156,6 +156,11 @@ export interface ClientClearReadAction {
   action: 'clear_read';
 }
 
+export interface ClientSoundMutedAction {
+  action: 'sound_muted';
+  muted: boolean;
+}
+
 export interface ClientMarkAllReadAction {
   action: 'mark_all_read';
   appId?: string;
@@ -180,7 +185,7 @@ export interface ServerWorkspaceAckMessage {
   success: boolean;
 }
 
-export type ClientMessage = ClientFocusAction | ClientMarkReadAction | ClientNotificationDeleteAction | ClientClearReadAction | ClientMarkAllReadAction | ClientChatMarkReadAction | ClientChatMarkAppReadAction | ClientSwitchWorkspaceAction | ClientSpotifyAction | ClientPayrollOpenAction | ClientOlympusAckAction | ClientTodoAction | ClientTodoAddAction;
+export type ClientMessage = ClientFocusAction | ClientMarkReadAction | ClientNotificationDeleteAction | ClientClearReadAction | ClientSoundMutedAction | ClientMarkAllReadAction | ClientChatMarkReadAction | ClientChatMarkAppReadAction | ClientSwitchWorkspaceAction | ClientSpotifyAction | ClientPayrollOpenAction | ClientOlympusAckAction | ClientTodoAction | ClientTodoAddAction;
 
 // ── Monitor types ─────────────────────────────────────────────────
 

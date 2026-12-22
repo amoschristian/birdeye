@@ -154,9 +154,9 @@ PRODUCT.md                 # product context — users, purpose, constraints, pr
 
 | App | Type | Group | Badge sourcing | Focus method |
 |-----|------|-------|---------------|--------------|
-| Discord Work | browser | work | Extension `chat_state`: title `(N)` + sidebar aria-label unread conversations | Extension tab focus |
-| Google Chat | browser | work | Extension `chat_state`: title `(N)`/`Notification - Chat` + sidebar aria-label unread conversations; room groups review/ci | Extension tab focus |
-| Calendar | native | work | D-Bus notifications | — (strip only) |
+| Discord Work | browser | work | Unread notification rows (recorded from browser pushes via D-Bus) | Extension tab focus |
+| Google Chat | browser | work | Unread notification rows (recorded from browser pushes via D-Bus); room groups review/ci | Extension tab focus |
+| Calendar | native | work | D-Bus notifications (unread rows) | — (strip only) |
 
 Only work conversations are tracked now. WhatsApp and Discord Personal were
 removed from `server/config.json`, the extension provider registry and the host
@@ -187,31 +187,31 @@ alert = act now, muted = source offline (see DESIGN.md).
 
 ## Provider system
 
-Each platform is a provider object registered into `ProviderRegistry` (`id`, `name`, `urlPattern`). `TabTracker` tracks matching tabs and sends the original `update` / `remove` messages (tab title + focus target). Browser unread and conversation detail come from content scripts:
+Each platform is a provider object registered into `ProviderRegistry` (`id`, `name`, `urlPattern`). `TabTracker` tracks matching tabs and sends the original `update` / `remove` messages (tab title + focus target). Browser conversation detail (previews/navigation) comes from content scripts; unread badges count recorded notification rows, not snapshots:
 
 - `content/chat-common.js` provides two reporters:
-  - `IrisChatReporter` (snapshots): debounces DOM mutations, throttles sends to at least 2s apart, skips unchanged snapshots, normalizes/truncates text (~200 char snippets), and answers background `iris_request_chat_state` with a forced refresh. Snapshots carry title/sidebar unread counts (the authoritative badge source) and best-effort open-channel snippet. Dashboard previews no longer read snapshot snippets (they remain only as a last-resort fallback and for server state).
+  - `IrisChatReporter` (snapshots): debounces DOM mutations, throttles sends to at least 2s apart, skips unchanged snapshots, normalizes/truncates text (~200 char snippets), and answers background `iris_request_chat_state` with a forced refresh. Snapshots carry title/sidebar unread counts (used for queued-event clearing and preview/navigation fallback, not badges) and best-effort open-channel snippet. Dashboard previews no longer read snapshot snippets (they remain only as a last-resort fallback and for server state).
   - `IrisChatEventTracker` (event queue): on start and on every SPA route/conversation switch it re-baselines to the newest existing message timestamp in the open conversation (marking current nodes processed) so history is never queued. A MutationObserver on the message list extracts added messages with the same parsing as `latestSnippet`, drops events at/below baseline, dedupes locally, and batches within ~500ms into `{type:'chat_events', appId, events:[{conversation, sender, snippet, ts(ms), kind, mine?}]}`. Live DOM is read only to detect new messages (and snapshot unread/navigation); previews come from the persisted queue.
 - `content/discord.js` parses leading `(N)` from the tab title, unread/mention channels from sidebar `aria-label`s (stable `data-list-item-id`/`href`/role selectors with fallbacks), and messages in `[data-list-id="chat-messages"]`/`[role="log"]`.
 - `content/gchat.js` parses leading `(N)` (or `Notification - Chat` when no conversation counts), unread conversations from sidebar aria labels, and messages in `[role="main"]`.
 - Both send `{type:'chat_state', ...}` snapshots and `{type:'chat_events', ...}` batches to `background.js`. Background enriches `tabId`/`windowId`/`title` from `sender.tab`, caches the latest snapshot per tab, forwards both to the server, and replays cached snapshots every ~30s while the WS is open so server snapshots stay fresh even though content scripts only send snapshots on change. Event batches are forwarded once (not replayed); server dedupe makes retries safe.
 - MutationObservers watch head/title, sidebar list, message log/header — not `document.body`. A 15s safety scan exists but only sends on change. Event tracker also runs a 1s attach/route-change check.
-- Own-message tagging is two-layer: content scripts set `mine:true` only when a cheap DOM marker exists (Discord/GChat builds frequently expose none), **and** the server forces `mine` when the sender matches the app's configured `selfSenders` (`config.json`, e.g. `amos.christian` / `Amos Christian`) — in `_ingest_chat_events`, and by skipping synthetic notification rows in `_ingest_chat_snippets`. Dashboard previews unconditionally skip `mine` events (falling back to snapshot/notification preview when everything recent is own).
+- Own-message tagging is two-layer: content scripts set `mine:true` only when a cheap DOM marker exists (Discord/GChat builds frequently expose none), **and** the server forces `mine` when the sender matches the app's configured `selfSenders` (`config.json`, e.g. `amos.christian` / `Amos Christian`) — in `_ingest_chat_events`. Dashboard previews unconditionally skip `mine` events (falling back to snapshot/notification preview when everything recent is own).
 
-To add a browser app: add a provider to `providers.js` and register it in `background.js`, add a content script and `content_scripts` entry in `manifest.json`, and add the app to `server/config.json` (`type: "browser"`, icon, matchKeywords, group, roomGroups, sound). Browser apps are keyed by extension `chat_state`; D-Bus remains the fallback when no fresh snapshot exists.
+To add a browser app: add a provider to `providers.js` and register it in `background.js`, add a content script and `content_scripts` entry in `manifest.json`, and add the app to `server/config.json` (`type: "browser"`, icon, matchKeywords, group, roomGroups, sound). Browser apps are keyed by extension `chat_state`; browser pushes via D-Bus always record a notification row (the badge source) plus a deduped `chat_events` row.
 
 ## WebSocket protocol
 
 ### Extension↔Server
 Extension→Server messages: `{type, appId, appName, tabId, windowId, unread?, title?, body?}`
 - `type: 'update'` — tab registered or title changed (no unread parsing here)
-- `type: 'chat_state'` — `{appId, appName, tabId, windowId, title, unreadTitle (int|null), conversations:[{name, unread (int|null), snippet?, sender?, ts?}]}` from content scripts. Server stores the snapshot on `TabState` (`unread_title`, `conversations`, `chat_updated_at`, derived `unread`), broadcasts tabs/state, and synthesizes notification rows only for conversations with unread > 0 and a non-empty snippet whose `appId|conversation|sha1(sender+snippet)` key is new. Title-count-only updates correct unread counts without creating rows. Old extensions sending only `chat_state` keep this counts/fallback path working unchanged.
+- `type: 'chat_state'` — `{appId, appName, tabId, windowId, title, unreadTitle (int|null), conversations:[{name, unread (int|null), snippet?, sender?, ts?}]}` from content scripts. Server stores the snapshot on `TabState` (`unread_title`, `conversations`, `chat_updated_at`, derived `unread`) for preview/navigation fallback and queued-event clearing, and broadcasts tabs/state. It does not create notification rows or drive badge counts from snapshots.
 - `type: 'chat_events'` — `{appId, appName, tabId, windowId, events:[{conversation, sender, snippet, ts(ms), kind?, mine?}]}` from `IrisChatEventTracker`. Server inserts each event into `chat_events` with `INSERT OR IGNORE` and dedupe key `app|conversation-normalized|sender|event_ts|sha1(snippet)`; on any new row it broadcasts `state` (which now carries the recent 100 `chat_events`). Baseline filtering lives in the extension: events at or below the open conversation's baseline are never sent.
 - `type: 'notification'` — legacy extension notification message (still stored if received)
 - `type: 'remove'` — tab closed/navigated away
 - `type: 'ping'` — keepalive (every ~6s via chrome.alarms)
 
-`chat_state` unread semantics (`ws.compute_unread`): with a fresh (<60s) snapshot, per-conversation unread is `max(snapshot_conversation_unread, queued_unread_chat_events)` — the queue floors the snapshot (it also counts pre-baseline messages the snapshot still shows), and the total is floored by the title count (`snapshot_unread`, Discord's own number). Queued events are cleared server-side when a `chat_state` snapshot shows the conversation read (`mark_chat_events_read_seen`; an empty sidebar list while the title shows unread is a failed parse and clears nothing). `unreadByApp` is that total; `primaryUnreadByApp` subtracts conversations matching configured `roomGroups`; `unreadByRoom` carries per-room counts keyed `appId:key`. Without a fresh snapshot, counts fall back to unread notification rows (room-scoped split derived from the summary). Dashboard cards use primary counts so noise rooms count toward Rooms, not the channel badge.
+Unread semantics (`ws.compute_unread`): badges for every app (browser and native) count unread notification rows (`db.get_unread_counts_per_app`); snapshots and queued chat_events no longer participate. `primaryUnreadByApp` subtracts room-group rows (split derived from the summary via `room_scope.room_group`, keyed `appId:key` in `unreadByRoom`). Queued events are still cleared server-side when a `chat_state` snapshot shows the conversation read (`mark_chat_events_read_seen`; an empty sidebar list while the title shows unread is a failed parse and clears nothing). Dashboard cards use primary counts so noise rooms count toward Rooms, not the channel badge.
 
 Server→Extension: `{type:'focus', tabId, windowId, appId}` — triggered by dashboard focus click.
 Server→Extension: `{type:'focus_or_open', appId:'olympus', url}` — activate an existing Olympus tab or create a window.
@@ -253,10 +253,10 @@ Server→Dashboard:
 - `chat_events` (SQLite, additive `CREATE TABLE IF NOT EXISTS` + column checks in `db.py`) is the source of truth for the Chats panel preview: `id, app_id, conversation, sender, snippet, event_ts (ms message time), received_at (epoch s), kind ('message'|'reaction'), mine (0/1), read_at, dedupe_key UNIQUE`.
 - **Extension path:** `IrisChatEventTracker` establishes a baseline per open conversation on start and on every SPA route/conversation switch (newest existing message ts, or now for an empty channel); only added messages with `ts > baseline` are queued, so switching channels/refreshing never floods history. Same parsing as `latestSnippet`, ~500ms batching, `kind='message'` (reaction events are accepted if a source tags them), `mine:true` only when cheaply detectable.
 - **Extension dedupe key:** `app|conversation-normalized|sender|event_ts|sha1(snippet)` (conversation normalized by whitespace-collapse + lowercase). Resent batches are ignored by `INSERT OR IGNORE`.
-- **D-Bus browser role:** browser D-Bus notifications still derive `{conversation, sender, snippet, kind}` from summary/body (`kind='reaction'` when wording indicates a reaction), insert a `chat_events` row with key `app|conversation-normalized|sender|sha1(snippet)|hour-bucket(event_ts)`, and are skipped entirely when an event with the same app/sender/snippet hash exists within ±10 minutes (usually the extension got it first). When a fresh (<60s) extension snapshot exists they do **not** create a notification row (as before); when the snapshot is stale/absent they create BOTH the notification row (legacy fallback/counts) and the chat_event. Native apps are unchanged.
-- **Dashboard Chats preview:** reads newest `chat_event` per app (prefers latest `kind='message'` and non-mine events), renders `sender · conversation — snippet`, relative time from `event_ts`. Fallback with zero events for an app: snapshot snippet → notification-row preview. Unread counts stay snapshot-derived. Navigation target prefers the newest unread event's conversation, then existing snapshot/notification chain; successful `focus_ack` sends `chat_mark_read`.
+- **D-Bus browser role:** browser D-Bus notifications still derive `{conversation, sender, snippet, kind}` from summary/body (`kind='reaction'` when wording indicates a reaction), insert a `chat_events` row with key `app|conversation-normalized|sender|sha1(snippet)|hour-bucket(event_ts)`, and are skipped entirely when an event with the same app/sender/snippet hash exists within ±10 minutes (usually the extension got it first). They always create BOTH the notification row (the badge source) and the chat_event, regardless of snapshot freshness. Native apps are unchanged.
+- **Dashboard Chats preview:** reads newest `chat_event` per app (prefers latest `kind='message'` and non-mine events), renders `sender · conversation — snippet`, relative time from `event_ts`. Fallback with zero events for an app: snapshot snippet → notification-row preview. Unread counts come from notification rows. Navigation target prefers the newest unread event's conversation, then existing snapshot/notification chain; successful `focus_ack` sends `chat_mark_read`.
 - `GET /api/chat-events?limit=` returns plain rows newest-first. Home has no "Seen recently" card; `read_at` is queue semantics only (not shown).
-- Snapshot preview is no longer the primary dashboard source; live page reads are limited to new-message detection, unread counts (title/sidebar), and click navigation.
+- Snapshot preview is no longer the primary dashboard source; live page reads are limited to new-message detection, snapshot state for preview/navigation fallback and queued-event clearing, and click navigation. Badge counts come from notification rows.
 
 ## D-Bus notification flow (native apps + browser fallback)
 
@@ -268,14 +268,12 @@ Server→Dashboard:
    evidence only, in this order: the app's own name, its window class, the origin
    domain Chromium puts on the first body line, a configured `matchKeywords`
    entry, then the sender appearing in a tracked tab's title.
-3. **Browser suppression (rows only):** when the resolved app is
-   `type: "browser"` and a fresh (<60s) extension `chat_state` snapshot exists
-   for that app, the D-Bus notification is still recorded as a deduped
-   `chat_events` row (skipped if the extension already captured it) but does
-   not create a duplicate notification row. Native apps are unchanged. Without
-   a fresh snapshot, browser D-Bus notifications create both the legacy
-   notification row (and preserve room-scoped quiet behavior) and the
-   `chat_events` row.
+3. **Browser pushes always record rows:** when the resolved app is
+   `type: "browser"`, the D-Bus notification always creates a notification
+   row (the badge source, preserving room-scoped quiet behavior) and is
+   still recorded as a deduped `chat_events` row (skipped if the extension
+   already captured it). Snapshot freshness never suppresses row creation.
+   Native apps are unchanged.
 4. **No guessing.** There is deliberately no "attribute it to the most recently
    active browser app" fallback: that is what filed WhatsApp Web and
    personal-Discord notifications under whichever work app was busiest. An

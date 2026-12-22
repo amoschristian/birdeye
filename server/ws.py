@@ -1,5 +1,4 @@
 import asyncio
-import hashlib
 import json
 import logging
 import time
@@ -56,11 +55,12 @@ async def _broadcast(conns: set[WebSocket], payload: dict):
 def compute_unread() -> dict:
     """Server-side unread counts.
 
-    Browser apps with a fresh extension chat snapshot use the snapshot as the
-    source of truth (title count authoritative, else conversation sum), while
-    notification rows remain the fallback for native apps and stale/missing
-    extension snapshots. Room-scoped unread is split out from primary unread so
-    configured noise rooms never inflate a channel card.
+    Every app (browser and native) counts unread notification rows: each
+    pushed notification is recorded as a row, and the badge is that row
+    count. Extension snapshots no longer participate in badge counting
+    (they remain for previews/navigation). Room-scoped unread is split out
+    from primary unread so configured noise rooms never inflate a channel
+    card.
     """
     row_counts = db.get_unread_counts_per_app()
     unread_by_app: dict[str, int] = {}
@@ -69,114 +69,23 @@ def compute_unread() -> dict:
 
     for app in config.get_enabled():
         app_id = app.id
-        fresh = state.fresh_chat_tabs(app_id) if app.type == "browser" else []
-        if fresh:
-            tab = max(fresh, key=lambda t: t.chat_updated_at or 0)
-            # Per conversation: the queued unread events, floored by the snapshot
-            # (the snapshot still counts messages from before the extension baseline).
-            per_conversation: dict[str, tuple[str, int]] = {}
-            for conversation in tab.conversations:
-                name = str(conversation.get("name") or "").strip()
-                unread = conversation.get("unread")
-                if not name or isinstance(unread, bool) or not isinstance(unread, int):
-                    continue
-                key = conversation_key(name)
-                raw, count = per_conversation.get(key, (name, 0))
-                per_conversation[key] = (raw, max(count, unread))
-            for key, (raw, queued) in db.unread_chat_events_by_conversation(app_id).items():
-                raw_prev, count = per_conversation.get(key, (raw, 0))
-                per_conversation[key] = (raw_prev, max(count, queued))
-            total = 0
-            noise_total = 0
-            for raw, count in per_conversation.values():
-                if count <= 0:
-                    continue
-                total += count
-                group = room_scope.room_group(app, raw)
+        total = int(row_counts.get(app_id, 0))
+        unread_by_app[app_id] = total
+        noise_total = 0
+        if total:
+            for notification in db.get_unread_for_app(app_id):
+                group = room_scope.room_group(app, notification.summary)
                 if group:
                     key = f"{app_id}:{group.get('key', '')}"
-                    unread_by_room[key] = unread_by_room.get(key, 0) + count
-                    noise_total += count
-            # The title count is Discord's own number; never report fewer than it.
-            total = max(total, state.snapshot_unread(tab))
-            unread_by_app[app_id] = total
-            primary_unread_by_app[app_id] = max(0, total - noise_total)
-        else:
-            total = int(row_counts.get(app_id, 0))
-            unread_by_app[app_id] = total
-            noise_total = 0
-            if total:
-                for notification in db.get_unread_for_app(app_id):
-                    group = room_scope.room_group(app, notification.summary)
-                    if group:
-                        key = f"{app_id}:{group.get('key', '')}"
-                        unread_by_room[key] = unread_by_room.get(key, 0) + 1
-                        noise_total += 1
-            primary_unread_by_app[app_id] = max(0, total - noise_total)
+                    unread_by_room[key] = unread_by_room.get(key, 0) + 1
+                    noise_total += 1
+        primary_unread_by_app[app_id] = max(0, total - noise_total)
 
     return {
         "unreadByApp": unread_by_app,
         "primaryUnreadByApp": primary_unread_by_app,
         "unreadByRoom": unread_by_room,
     }
-
-
-def _conversation_dedupe_key(app_id: str, conversation: str, sender: str, snippet: str) -> str:
-    digest = hashlib.sha1(f"{sender or ''}\n{snippet}".encode("utf-8")).hexdigest()
-    normalized = " ".join(str(conversation or "").split()).lower()
-    return f"{app_id}|{normalized}|{digest}"
-
-
-def _synthetic_summary(conversation: str, sender: str) -> str:
-    conv = str(conversation or "").strip()
-    send = str(sender or "").strip()
-    if send and conv and send.lower() != conv.lower():
-        return f"{send} ({conv})"
-    return send or conv
-
-
-def _ingest_chat_snippets(app_cfg, data: dict):
-    """Create rows only for conversation snippets with unread and a new dedupe key."""
-    created = []
-    seen_keys = set()
-    for item in data.get("conversations") or []:
-        if not isinstance(item, dict):
-            continue
-        raw_unread = item.get("unread")
-        if (
-            isinstance(raw_unread, bool)
-            or not isinstance(raw_unread, (int, float))
-            or raw_unread <= 0
-        ):
-            continue
-        snippet = str(item.get("snippet") or "").strip()
-        conversation = str(item.get("name") or "").strip()
-        if not snippet or not conversation:
-            continue
-        sender = str(item.get("sender") or "").strip()
-        # The newest snippet in an unread conversation can be the owner's own
-        # reply; that is not a notification and must not create a row (or a Jev call).
-        if app_cfg.is_self_sender(sender):
-            continue
-        key = _conversation_dedupe_key(app_cfg.id, conversation, sender, snippet)
-        if key in seen_keys:
-            continue
-        seen_keys.add(key)
-        summary = _synthetic_summary(conversation, sender)
-        is_important = classify_importance(
-            app_cfg.id, app_cfg.name, summary, snippet
-        )
-        notification = db.create_notification(
-            app_id=app_cfg.id,
-            app_name=app_cfg.name,
-            summary=summary,
-            body=snippet,
-            is_important=is_important,
-            dedupe_key=key,
-        )
-        if notification:
-            created.append(notification)
-    return created
 
 
 def _coerce_event_ts_ms(raw) -> float | None:
@@ -452,11 +361,7 @@ async def ws_extension(websocket: WebSocket):
                     if parse_ok
                     else 0
                 )
-                created = _ingest_chat_snippets(app_cfg, data)
-                for notification in created:
-                    await broadcast_notification(notification)
-                    jev.start(notification, app_cfg)
-                if created or cleared:
+                if cleared:
                     await broadcast_state()
                 else:
                     await broadcast_tabs()
@@ -588,6 +493,9 @@ async def ws_dashboard(websocket: WebSocket):
                 count = db.clear_read()
                 if count > 0:
                     await broadcast_state()
+
+            elif action == "sound_muted":
+                tts.set_muted(bool(data.get("muted")))
 
             elif action == "chat_mark_app_read":
                 app_id = data.get("appId", "")
