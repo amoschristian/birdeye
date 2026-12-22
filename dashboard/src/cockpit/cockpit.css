@@ -3188,7 +3188,40 @@
     font-size: 16px;
   }
 
-  .todos-modal .todo-action--accept { border-color: var(--amber); color: var(--amber); }
+  .todo-action--primary {
+    background: var(--amber);
+    color: #101211;
+    border-color: var(--amber-hi);
+    border-bottom: 3px solid var(--amber-low);
+    font-weight: 700;
+  }
+
+  .todo-action--primary:hover {
+    background: var(--amber-hi);
+    color: #101211;
+    border-color: var(--amber-hi);
+    border-bottom-color: var(--amber-low);
+  }
+
+  .todo-action--primary:active {
+    background: color-mix(in srgb, var(--amber) 78%, #101211);
+    color: #101211;
+  }
+
+  .todo-action--done {
+    background: color-mix(in srgb, var(--ok) 10%, var(--panel));
+    color: var(--ok);
+    border-color: color-mix(in srgb, var(--ok) 36%, transparent);
+    font-weight: 700;
+  }
+
+  .todo-action--done:hover {
+    background: color-mix(in srgb, var(--ok) 16%, var(--panel));
+    color: var(--ok);
+    border-color: color-mix(in srgb, var(--ok) 36%, transparent);
+  }
+
+  .todo-action--dismiss { color: var(--faint); }
 
   /* Todos modal over Home. Absolute inside .console so it follows the
      viewport scale like everything else on the panel. The card is a flex

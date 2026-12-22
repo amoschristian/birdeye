@@ -113,7 +113,7 @@ export function TodosModal({ mode, todo, apps, onClose, onOpenChat, onDone, onAc
               todo.url && (
                 <button
                   type="button"
-                  class="ack-btn todo-action"
+                  class="ack-btn todo-action todo-action--primary"
                   onClick={() => window.open(todo.url, '_blank', 'noopener,noreferrer')}
                   aria-label={`Open ${todo.ticket_key} in Jira`}
                 >
@@ -123,20 +123,20 @@ export function TodosModal({ mode, todo, apps, onClose, onOpenChat, onDone, onAc
             ) : todo.source_type === 'chat' ? (
               <button
                 type="button"
-                class="ack-btn todo-action"
+                class="ack-btn todo-action todo-action--primary"
                 onClick={() => onOpenChat(todo)}
                 aria-label={`Open chat for ${todo.conversation}`}
               >
                 Open chat
               </button>
             ) : null}
-            <button type="button" class="ack-btn todo-action" onClick={act(onDone)} aria-label="Mark todo done">
+            <button type="button" class="ack-btn todo-action todo-action--done" onClick={act(onDone)} aria-label="Mark todo done">
               ✓ Done
             </button>
             <button type="button" class="ack-btn todo-action" onClick={act(onSnooze)} aria-label="Snooze todo for a day">
               Snooze 1d
             </button>
-            <button type="button" class="ack-btn todo-action" onClick={act(onDismiss)} aria-label="Dismiss todo">
+            <button type="button" class="ack-btn todo-action todo-action--dismiss" onClick={act(onDismiss)} aria-label="Dismiss todo">
               Dismiss
             </button>
           </div>
@@ -180,7 +180,7 @@ export function TodosModal({ mode, todo, apps, onClose, onOpenChat, onDone, onAc
             </button>
             <button
               type="button"
-              class="ack-btn todo-action todo-action--accept"
+              class="ack-btn todo-action"
               onClick={() => { onAccept(todo.id); onClose(); }}
               aria-label="Add this todo"
             >
