@@ -50,6 +50,7 @@ export function CockpitApp() {
     ackOlympus,
     todos,
     todoDone,
+    todoAccept,
     todoDismiss,
     todoSnooze,
     todoAdd,
@@ -80,6 +81,9 @@ export function CockpitApp() {
   const [mediaOpen, setMediaOpen] = useState(false);
   const [todosModal, setTodosModal] = useState<{ mode: 'add' } | { mode: 'detail'; todoId: number } | null>(null);
   const modalTodo = todosModal?.mode === 'detail' ? todos.find((t) => t.id === todosModal.todoId) ?? null : null;
+  const pendingTodos = todos.filter((t) => t.state === 'pending').sort((a, b) => a.created_at - b.created_at || a.id - b.id);
+  const [proposalSkipId, setProposalSkipId] = useState<number | null>(null);
+  const proposal = !todosModal ? pendingTodos.find((t) => t.id !== proposalSkipId) ?? null : null;
   const [toast, setToast] = useState<string | null>(null);
 
   const toastTimer = useRef<number | null>(null);
@@ -378,7 +382,7 @@ export function CockpitApp() {
 
         </main>
 
-        {screen === 'home' && !todosModal && (
+        {screen === 'home' && !todosModal && !proposal && (
           <button type="button" class="todos-fab" onClick={() => setTodosModal({ mode: 'add' })} aria-label="Add a todo">+</button>
         )}
 
@@ -390,6 +394,7 @@ export function CockpitApp() {
             onClose={() => setTodosModal(null)}
             onOpenChat={handleOpenTodoChat}
             onDone={todoDone}
+            onAccept={todoAccept}
             onDismiss={todoDismiss}
             onSnooze={todoSnooze}
             onAdd={(title, kind) => {
@@ -397,6 +402,14 @@ export function CockpitApp() {
               showToast('Todo added');
             }}
           />
+        )}
+
+        {proposal && (
+          <TodosModal mode="propose" todo={proposal} apps={apps}
+            onClose={() => setProposalSkipId(proposal.id)}
+            onAccept={(id) => { todoAccept(id); showToast('Todo added'); }}
+            onOpenChat={handleOpenTodoChat} onDone={todoDone} onDismiss={todoDismiss}
+            onSnooze={todoSnooze} onAdd={(title, kind) => { todoAdd(title, kind); showToast('Todo added'); }} />
         )}
 
         <MediaDrawer

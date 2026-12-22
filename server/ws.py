@@ -647,13 +647,14 @@ async def ws_dashboard(websocket: WebSocket):
                 if isinstance(title, str) and title.strip():
                     await assistant.add_manual_todo(title, kind if isinstance(kind, str) else "check")
 
-            elif action in ("todo_done", "todo_dismiss", "todo_snooze"):
+            elif action in ("todo_done", "todo_dismiss", "todo_snooze", "todo_accept"):
                 row_id = data.get("id")
                 if isinstance(row_id, int) and not isinstance(row_id, bool):
                     state_name = {
                         "todo_done": "done",
                         "todo_dismiss": "dismissed",
                         "todo_snooze": "snoozed",
+                        "todo_accept": "open",
                     }[action]
                     snooze_until = time.time() + 86400 if action == "todo_snooze" else None
                     if db.set_todo_state(row_id, state_name, snooze_until):

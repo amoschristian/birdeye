@@ -6,8 +6,11 @@ Jev only judges: each burst is sent once, with its context, and answered
 with three typed probabilities (needs_check / needs_solution / urgency).
 Everything else is deterministic — ticket keys are regex-extracted, kinds
 and dedupe keys are derived, and a burst creates or refreshes at most one
-todo. A dismissed todo stays dismissed; a done one reopens when the same
-ticket is asked about again.
+todo. Jev-flagged asks land as pending proposals, never straight on the
+list: the panel owner accepts one (→ open) or dismisses it (→ dismissed,
+and it stays dismissed on a re-ask). A done one reopens — as a fresh
+pending proposal — when the same ticket is asked about again. Todos typed
+on the panel itself skip the gate and go straight to open.
 
 Chat bursts settle per conversation: every new message resets a 30s idle
 timer (capped at 120s so a busy room still gets judged). Judging is
@@ -456,6 +459,7 @@ async def _apply_decision(*, dedupe_prefix: str, title: str, snippet: str,
         jev_model=model,
         mentions_me=mentions_me,
         dedupe_key=f"{dedupe_prefix}|{kind}",
+        state="pending",
     )
     if todo is None:
         return

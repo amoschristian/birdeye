@@ -406,7 +406,7 @@ export interface Todo {
   urgency: number | null;
   jev_model: string | null;
   mentions_me: boolean;
-  state: 'open' | 'done' | 'dismissed' | 'snoozed';
+  state: 'open' | 'pending' | 'done' | 'dismissed' | 'snoozed';
   snooze_until: number | null;
   created_at: number;
   updated_at: number;
@@ -422,7 +422,7 @@ export interface ServerTodosMessage {
 }
 
 export interface ClientTodoAction {
-  action: 'todo_done' | 'todo_dismiss' | 'todo_snooze';
+  action: 'todo_done' | 'todo_dismiss' | 'todo_snooze' | 'todo_accept';
   id: number;
 }
 

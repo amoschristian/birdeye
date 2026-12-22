@@ -3188,6 +3188,8 @@
     font-size: 16px;
   }
 
+  .todos-modal .todo-action--accept { border-color: var(--amber); color: var(--amber); }
+
   /* Todos modal over Home. Absolute inside .console so it follows the
      viewport scale like everything else on the panel. The card is a flex
      column capped at 88% height; .todo-detail below it carries

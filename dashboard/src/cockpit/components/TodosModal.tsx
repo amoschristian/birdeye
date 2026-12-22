@@ -3,12 +3,13 @@ import type { AppConfig, Todo } from '../../types';
 import { formatRelativeTime } from '../../utils/time';
 
 interface Props {
-  mode: 'detail' | 'add';
+  mode: 'detail' | 'add' | 'propose';
   todo: Todo | null;
   apps: AppConfig[];
   onClose: () => void;
   onOpenChat: (todo: Todo) => void;
   onDone: (id: number) => void;
+  onAccept: (id: number) => void;
   onDismiss: (id: number) => void;
   onSnooze: (id: number) => void;
   onAdd: (title: string, kind: 'check' | 'solve') => void;
@@ -57,11 +58,11 @@ function sourceLabel(todo: Todo, apps: AppConfig[]): string {
  * never completes it — Done/Dismiss/Snooze are explicit taps (and close the
  * popup), and a dismissal is the label future thresholds tune from.
  */
-export function TodosModal({ mode, todo, apps, onClose, onOpenChat, onDone, onDismiss, onSnooze, onAdd }: Props) {
+export function TodosModal({ mode, todo, apps, onClose, onOpenChat, onDone, onAccept, onDismiss, onSnooze, onAdd }: Props) {
   const [draft, setDraft] = useState('');
   const [draftKind, setDraftKind] = useState<'check' | 'solve'>('check');
 
-  if (mode === 'detail' && !todo) return null;
+  if (mode !== 'add' && !todo) return null;
 
   const submitAdd = () => {
     const text = draft.trim();
@@ -142,6 +143,53 @@ export function TodosModal({ mode, todo, apps, onClose, onOpenChat, onDone, onDi
         </div>
       </>
     );
+  } else if (mode === 'propose' && todo) {
+    const titleCore = todo.title.includes(': ')
+      ? todo.title.slice(todo.title.indexOf(': ') + 2).trim()
+      : todo.title.trim();
+    const showSnippet =
+      todo.snippet.trim().length > 0 && todo.snippet.trim() !== titleCore;
+    body = (
+      <>
+        <header class="todos-modal__head">
+          <span class="screen__title">{todo.ticket_key || 'Todo'}</span>
+          <span class={'todo-kind todo-kind--' + todo.kind}>
+            {todo.kind === 'solve' ? 'SOLVE' : 'CHECK'}
+          </span>
+          <span class="spacer" />
+        </header>
+
+        <div class={'detail-head todo-detail-head todo-detail-head--' + todo.attention_band}>
+          <span class="detail-head__title">{todo.title}</span>
+          <span class="detail-head__meta">
+            {sourceLabel(todo, apps)} · {formatRelativeTime(todo.updated_at)} ago ·{' '}
+            {todo.attention_band}
+          </span>
+        </div>
+
+        <div class="todo-detail">
+          {showSnippet && <SnippetLines snippet={todo.snippet} />}
+          <div class="todo-actions">
+            <button
+              type="button"
+              class="ack-btn todo-action"
+              onClick={() => { onDismiss(todo.id); onClose(); }}
+              aria-label="Dismiss todo suggestion"
+            >
+              Dismiss
+            </button>
+            <button
+              type="button"
+              class="ack-btn todo-action todo-action--accept"
+              onClick={() => { onAccept(todo.id); onClose(); }}
+              aria-label="Add this todo"
+            >
+              Add todo
+            </button>
+          </div>
+        </div>
+      </>
+    );
   } else {
     body = (
       <>
@@ -208,12 +256,12 @@ export function TodosModal({ mode, todo, apps, onClose, onOpenChat, onDone, onDi
   }
 
   return (
-    <div class="todos-backdrop" onClick={onClose}>
+    <div class="todos-backdrop" onClick={mode === 'propose' ? undefined : onClose}>
       <div
         class="todos-modal"
         role="dialog"
         aria-modal="true"
-        aria-label={mode === 'add' ? 'Add a todo' : 'Todo detail'}
+        aria-label={mode === 'add' ? 'Add a todo' : mode === 'propose' ? 'New todo suggestion' : 'Todo detail'}
         onClick={(event) => event.stopPropagation()}
       >
         {body}

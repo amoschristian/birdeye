@@ -1150,11 +1150,15 @@ class Database:
                     source_ref: str, app_id: str, conversation: str, sender: str,
                     ticket_key: str, url: str, needs_check: float,
                     needs_solution: float, urgency: float, jev_model: str | None,
-                    mentions_me: bool, dedupe_key: str) -> dict | None:
+                    mentions_me: bool, dedupe_key: str, state: str = "open") -> dict | None:
         """Insert a todo, or refresh the open one for the same ask.
 
-        A repeat ask reopens a done todo (someone is asking again); a
-        dismissed todo stays dismissed — the user already said no to it.
+        New rows start in `state` (the assistant passes 'pending' for
+        Jev-flagged asks so the owner confirms first; manual adds pass
+        'open'). A repeat ask re-enters via excluded.state from done or
+        snoozed (someone is asking again — a Jev re-ask re-proposes as
+        pending); a dismissed todo stays dismissed — the user already said
+        no to it.
         """
         if not self._usable or not dedupe_key:
             return None
@@ -1166,7 +1170,7 @@ class Database:
                 "app_id, conversation, sender, ticket_key, url, needs_check, "
                 "needs_solution, urgency, jev_model, mentions_me, state, "
                 "dedupe_key, created_at, updated_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'open', ?, ?, ?) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, ?, ?, ?, ?) "
                 "ON CONFLICT(dedupe_key) DO UPDATE SET "
                 "kind=excluded.kind, title=excluded.title, snippet=excluded.snippet, "
                 "source_type=excluded.source_type, source_ref=excluded.source_ref, "
@@ -1176,12 +1180,12 @@ class Database:
                 "needs_solution=excluded.needs_solution, urgency=excluded.urgency, "
                 "jev_model=excluded.jev_model, mentions_me=excluded.mentions_me, "
                 "snooze_until=NULL, updated_at=excluded.updated_at, "
-                "state=CASE WHEN assistant_todos.state IN ('done','snoozed') THEN 'open' ELSE assistant_todos.state END, "
+                "state=CASE WHEN assistant_todos.state IN ('done','snoozed') THEN excluded.state ELSE assistant_todos.state END, "
                 "acted_at=CASE WHEN assistant_todos.state IN ('done','snoozed') THEN NULL ELSE assistant_todos.acted_at END",
                 (kind, title[:200], snippet[:500], source_type, source_ref[:200],
                  app_id, conversation[:200], sender[:120], ticket_key, url[:500],
                  needs_check, needs_solution, urgency, jev_model,
-                 1 if mentions_me else 0, dedupe_key, now, now),
+                 1 if mentions_me else 0, state, dedupe_key, now, now),
             )
             conn.commit()
             row = conn.execute(
@@ -1204,11 +1208,11 @@ class Database:
         try:
             conn = self._connect()
             open_rows = conn.execute(
-                "SELECT * FROM assistant_todos WHERE state='open' "
+                "SELECT * FROM assistant_todos WHERE state IN ('open','pending') "
                 "ORDER BY updated_at DESC LIMIT 500"
             ).fetchall()
             history_rows = conn.execute(
-                "SELECT * FROM assistant_todos WHERE state<>'open' "
+                "SELECT * FROM assistant_todos WHERE state NOT IN ('open','pending') "
                 "ORDER BY updated_at DESC LIMIT ?", (limit,)
             ).fetchall()
         except sqlite3.Error as e:
@@ -1218,8 +1222,11 @@ class Database:
 
         def sort_key(todo: dict):
             score, _band = self.todo_score(todo)
-            active = todo["state"] == "open"
-            return (0 if active else 1, -score, -todo["updated_at"])
+            if todo["state"] == "pending":
+                return (0, todo["created_at"], todo["id"])
+            if todo["state"] == "open":
+                return (1, -score, -todo["updated_at"])
+            return (2, -score, -todo["updated_at"])
 
         return sorted(todos, key=sort_key)
 
@@ -1242,7 +1249,7 @@ class Database:
 
     def set_todo_state(self, todo_id: int, state: str,
                        snooze_until: float | None = None) -> bool:
-        if not self._usable or state not in ("open", "done", "dismissed", "snoozed"):
+        if not self._usable or state not in ("open", "pending", "done", "dismissed", "snoozed"):
             return False
         try:
             conn = self._connect()

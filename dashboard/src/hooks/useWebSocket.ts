@@ -43,6 +43,7 @@ interface UseWebSocketReturn {
   ackOlympus: () => void;
   todos: Todo[];
   todoDone: (id: number) => void;
+  todoAccept: (id: number) => void;
   todoDismiss: (id: number) => void;
   todoSnooze: (id: number) => void;
   todoAdd: (title: string, kind: 'check' | 'solve') => void;
@@ -393,6 +394,10 @@ export function useWebSocket(host: string): UseWebSocketReturn {
     sendMessage({ action: 'todo_done', id });
   }, [sendMessage]);
 
+  const todoAccept = useCallback((id: number) => {
+    sendMessage({ action: 'todo_accept', id });
+  }, [sendMessage]);
+
   const todoDismiss = useCallback((id: number) => {
     sendMessage({ action: 'todo_dismiss', id });
   }, [sendMessage]);
@@ -405,5 +410,5 @@ export function useWebSocket(host: string): UseWebSocketReturn {
     sendMessage({ action: 'todo_add', title, kind });
   }, [sendMessage]);
 
-  return { apps, tabs, notifications, chatEvents, payrollChanges, monitorData, spotifyData, calendarEvents, connected, unreadCounts, soundMuted, manualSoundMuted, toggleSoundMuted, setEventSoundMuted, markRead, deleteNotification, markAllRead, clearRead, chatMarkRead, chatMarkAppRead, focusApp, spotifyCommand, switchWorkspace, goToWorkspace, openPayroll, olympusStatus, heraStatus, ackOlympus, todos, todoDone, todoDismiss, todoSnooze, todoAdd };
+  return { apps, tabs, notifications, chatEvents, payrollChanges, monitorData, spotifyData, calendarEvents, connected, unreadCounts, soundMuted, manualSoundMuted, toggleSoundMuted, setEventSoundMuted, markRead, deleteNotification, markAllRead, clearRead, chatMarkRead, chatMarkAppRead, focusApp, spotifyCommand, switchWorkspace, goToWorkspace, openPayroll, olympusStatus, heraStatus, ackOlympus, todos, todoDone, todoAccept, todoDismiss, todoSnooze, todoAdd };
 }
