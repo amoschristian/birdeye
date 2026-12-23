@@ -130,6 +130,11 @@ export function TodosModal({ mode, todo, apps, onClose, onOpenChat, onDone, onAc
                 Open chat
               </button>
             ) : null}
+            {todo.state === 'pending' && (
+              <button type="button" class="ack-btn todo-action todo-action--primary" onClick={act(onAccept)} aria-label="Add this todo">
+                Add todo
+              </button>
+            )}
             <button type="button" class="ack-btn todo-action todo-action--done" onClick={act(onDone)} aria-label="Mark todo done">
               ✓ Done
             </button>

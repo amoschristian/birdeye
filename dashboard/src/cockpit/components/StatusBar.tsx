@@ -8,7 +8,6 @@ export type Condition = 'red' | 'warn' | 'ok';
 interface Props {
   events: CalendarEvent[];
   connected: boolean;
-  chatUnseen: number;
   soundMuted: boolean;
   onWorkspace: (workspace: number) => void;
   onToggleSoundMute: () => void;
@@ -17,7 +16,6 @@ interface Props {
 export function StatusBar({
   events,
   connected,
-  chatUnseen,
   soundMuted,
   onWorkspace,
   onToggleSoundMute,
@@ -65,12 +63,6 @@ export function StatusBar({
       <ScheduleMarquee events={events} />
 
       <div class="status__right">
-        {chatUnseen > 0 && (
-          <p class="unseen" role="status" aria-live="polite">
-            <span class="unseen__dot" aria-hidden="true" />
-            <b>{chatUnseen}</b> chat unseen
-          </p>
-        )}
         <button
           type="button"
           class="icon-btn"

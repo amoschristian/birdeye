@@ -188,10 +188,11 @@ def set_muted(muted: bool) -> None:
 
 
 def announce_pending(todos: list[dict]) -> None:
-    """Play beep+voice for newly-seen pending todos; seed silently on first call."""
+    """Play beep+voice for newly-seen pending todos with combined score >= 0.35; seed silently on first call."""
     global _seeded
     try:
         pending = [t for t in todos if t.get("state") == "pending" and t.get("id") is not None]
+        # Seed/mark the full pending set, not only score >= 0.35, so a deferred (< 0.35) todo is in _announced and never announces later.
         if not _seeded:
             for todo in pending:
                 _announced.add(int(todo["id"]))
@@ -200,6 +201,8 @@ def announce_pending(todos: list[dict]) -> None:
         new = [t for t in pending if int(t["id"]) not in _announced]
         for todo in new:
             _announced.add(int(todo["id"]))
+        # Raw combined score only (no mentions_me floor): max(intent) * urgency / 2.
+        new = [t for t in new if max(t.get("needs_check") or 0, t.get("needs_solution") or 0) * (t.get("urgency") or 0) / 2 >= 0.35]
         if not new:
             return
         if _muted:

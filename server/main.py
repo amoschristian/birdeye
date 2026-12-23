@@ -39,6 +39,11 @@ _shutting_down = False
 def resolve_notification_app(notif: dict):
     """Map a D-Bus notification to a configured app, or None when it is not one.
 
+    D-Bus intake is Discord Work / Google Chat only: a browser source is
+    required for browser apps, so terminal/VTE/notify-send text can never
+    resolve to them at any tier. Native apps (e.g. calendar) never resolve
+    here; calendar events still arrive via the cal_listener ticker, untouched.
+
     Only evidence counts: the app's own name or window class, the origin domain
     a browser puts on the first body line, a configured keyword, or the sender
     appearing in a tracked tab's title. There is deliberately no
@@ -52,8 +57,11 @@ def resolve_notification_app(notif: dict):
     summary = notif.get("summary", "")
     body = notif.get("body", "")
     desktop_entry = notif.get("desktop_entry", "")
+    is_browser = _is_browser_notification(app_name, desktop_entry)
 
     for app in config.apps.values():
+        if app.type != "browser" or not is_browser:
+            continue
         if app.name.lower() == app_name.lower():
             return app
         if app.windowClass and app.windowClass.lower().replace(" ", "") in app_name.lower().replace(" ", ""):
@@ -62,17 +70,17 @@ def resolve_notification_app(notif: dict):
     # Chromium puts the notification origin on the first line of the body.
     origin_line = body.split("\n")[0].strip() if body else ""
     for app in config.apps.values():
-        if app.domain and app.domain in origin_line:
+        if app.type == "browser" and is_browser and app.domain and app.domain in origin_line:
             logger.info(f"D-Bus browser notif attributed to {app.id} via origin domain")
             return app
 
     combined = f"{summary} {body}".lower()
     for app in config.apps.values():
-        if any(keyword.lower() in combined for keyword in app.matchKeywords):
+        if app.type == "browser" and is_browser and any(keyword.lower() in combined for keyword in app.matchKeywords):
             return app
 
     # Last piece of real evidence: the sender is named in a tracked tab's title.
-    if _is_browser_notification(app_name, desktop_entry) and summary:
+    if is_browser and summary:
         summary_lower = summary.lower()
         for tab in tab_state.get_all():
             app = next((a for a in config.apps.values() if a.id == tab.app_id), None)

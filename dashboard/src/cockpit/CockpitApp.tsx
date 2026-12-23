@@ -85,7 +85,14 @@ export function CockpitApp() {
   const modalTodo = todosModal?.mode === 'detail' ? todos.find((t) => t.id === todosModal.todoId) ?? null : null;
   const pendingTodos = todos.filter((t) => t.state === 'pending').sort((a, b) => a.created_at - b.created_at || a.id - b.id);
   const [proposalSkipId, setProposalSkipId] = useState<number | null>(null);
-  const proposal = !todosModal ? pendingTodos.find((t) => t.id !== proposalSkipId) ?? null : null;
+  // Proposal popup gate: score = max(needs_check, needs_solution) * urgency / 2 >= 0.35.
+  const proposal = !todosModal
+    ? pendingTodos.find(
+        (t) =>
+          t.id !== proposalSkipId &&
+          (Math.max(t.needs_check ?? 0, t.needs_solution ?? 0) * (t.urgency ?? 0)) / 2 >= 0.35
+      ) ?? null
+    : null;
   const [toast, setToast] = useState<string | null>(null);
 
   const toastTimer = useRef<number | null>(null);
@@ -167,16 +174,6 @@ export function CockpitApp() {
       : primaryUnread.length > 0 || serverPrimaryUnread
         ? 'warn'
         : 'ok';
-
-  const chatApps = useMemo(() => apps.filter((app) => app.type === 'browser'), [apps]);
-  const serverPrimary = unreadCounts?.primaryUnreadByApp ?? unreadCounts?.unreadByApp ?? null;
-  const chatUnseen = serverPrimary
-    ? chatApps.reduce((total, app) => total + (serverPrimary[app.id] ?? 0), 0)
-    : unread.filter(
-        (notification) =>
-          !notification.room_scope &&
-          chatApps.some((app) => app.id === notification.app_id)
-      ).length;
 
   // The Rooms screen owns these groups exclusively: no other screen renders them.
   const roomServerCounts = unreadCounts?.unreadByRoom ?? null;
@@ -342,7 +339,6 @@ export function CockpitApp() {
         <StatusBar
           events={calendarEvents}
           connected={connected}
-          chatUnseen={chatUnseen}
           soundMuted={soundMuted}
           onWorkspace={goToWorkspace}
           onToggleSoundMute={toggleSoundMuted}
@@ -365,6 +361,8 @@ export function CockpitApp() {
               onOpenPullRequest={handleOpenPullRequest}
               onAckOlympus={handleAckOlympus}
               onOpenTodo={(todoId) => setTodosModal({ mode: 'detail', todoId })}
+              onAcceptTodo={(id) => { todoAccept(id); showToast('Todo added'); }}
+              onDismissTodo={todoDismiss}
             />
           )}
 

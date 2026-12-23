@@ -30,6 +30,8 @@ interface Props {
   onOpenPullRequest: (change: PayrollChange) => void;
   onAckOlympus: () => void;
   onOpenTodo: (todoId: number) => void;
+  onAcceptTodo: (todoId: number) => void;
+  onDismissTodo: (todoId: number) => void;
 }
 
 const ISO_MARKS = /[\u2068\u2069]/g;
@@ -299,6 +301,8 @@ export function HomeScreen({
   onOpenPullRequest,
   onAckOlympus,
   onOpenTodo,
+  onAcceptTodo,
+  onDismissTodo,
 }: Props) {
   const channelApps = useMemo(
     () => apps.filter((app) => app.id !== 'calendar'),
@@ -402,6 +406,16 @@ export function HomeScreen({
   // Todos arrive score-sorted from the server and live in the right-hand
   // column below — no pulse tile or auto-opening detail region for them.
   const activeTodos = todos.filter((todo) => todo.state === 'open');
+  // Sub-threshold pendings never auto-pop (proposal popup needs score
+  // max(needs_check, needs_solution) * urgency / 2 >= 0.35 in CockpitApp),
+  // so Home lists them here, actionable, instead of leaving them invisible.
+  const pendingTodos = todos
+    .filter(
+      (todo) =>
+        todo.state === 'pending' &&
+        (Math.max(todo.needs_check ?? 0, todo.needs_solution ?? 0) * (todo.urgency ?? 0)) / 2 < 0.35
+    )
+    .sort((a, b) => a.created_at - b.created_at || a.id - b.id);
 
   // Only red states open the detail region by themselves; a tap opens any other.
   const autoFocus: SourceId | null =
@@ -706,7 +720,7 @@ export function HomeScreen({
               </p>
             </div>
 
-            {activeTodos.length === 0 ? (
+            {activeTodos.length === 0 && pendingTodos.length === 0 ? (
               <div class="empty">Nothing tracking</div>
             ) : (
               <ul class="home-todo-list">
@@ -731,6 +745,57 @@ export function HomeScreen({
                     </button>
                   </li>
                 ))}
+                {pendingTodos.length > 0 && (
+                  <>
+                    <li>
+                      <div class="sec-head">
+                        <h2>Pending</h2>
+                        <p class="sec-total">
+                          <b>{pendingTodos.length}</b> pending
+                        </p>
+                      </div>
+                    </li>
+                    {pendingTodos.map((todo) => (
+                      <li key={todo.id}>
+                        <div class={'home-todo-row home-todo-row--' + todo.attention_band}>
+                          <button
+                            type="button"
+                            class="home-todo__main"
+                            onClick={() => onOpenTodo(todo.id)}
+                            aria-label={`${todo.kind === 'solve' ? 'Solve' : 'Check'}: ${cleanText(todo.title)}`}
+                          >
+                            <span class={'todo-kind todo-kind--' + todo.kind}>
+                              {todo.kind === 'solve' ? 'SOLVE' : 'CHECK'}
+                            </span>
+                            <span class="home-todo__body">
+                              <span class="home-todo__title">{cleanText(todo.title)}</span>
+                              <span class="home-todo__meta">
+                                Pending · {todo.ticket_key || cleanText(todo.conversation) || 'Manual'} ·{' '}
+                                {formatRelativeTime(todo.updated_at)}
+                              </span>
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            class="ack-btn"
+                            onClick={() => onAcceptTodo(todo.id)}
+                            aria-label={`Add todo: ${cleanText(todo.title)}`}
+                          >
+                            Add
+                          </button>
+                          <button
+                            type="button"
+                            class="ack-btn"
+                            onClick={() => onDismissTodo(todo.id)}
+                            aria-label={`Dismiss todo: ${cleanText(todo.title)}`}
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </>
+                )}
               </ul>
             )}
           </section>
