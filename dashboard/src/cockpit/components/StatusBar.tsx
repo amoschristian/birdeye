@@ -57,7 +57,7 @@ export function StatusBar({
       {ongoing && (
         <span class="next-event is-now" role="status">
           <span class="next-event__label">Now</span>
-          <span class="next-event__time">until {clockTime(ongoing.end)}</span>
+          <span class="next-event__time">{clockTime(ongoing.end)}</span>
           <span class="next-event__name">{ongoing.summary}</span>
         </span>
       )}

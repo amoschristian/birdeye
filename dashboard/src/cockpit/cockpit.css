@@ -206,7 +206,7 @@
   .next-event__label {
     flex: none;
     font-family: var(--mono);
-    font-size: 15px;
+    font-size: 11px;
     letter-spacing: 0.14em;
     text-transform: uppercase;
     color: var(--amber);
@@ -2165,14 +2165,6 @@
     font-weight: 500;
     line-height: 1.1;
     color: var(--dim);
-  }
-
-  .sched__rel {
-    font-family: var(--mono);
-    font-size: 15px;
-    line-height: 1;
-    color: var(--faint);
-    font-variant-numeric: tabular-nums;
   }
 
   @keyframes schedule-marquee {

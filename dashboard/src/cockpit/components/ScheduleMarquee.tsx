@@ -6,16 +6,6 @@ interface Props {
   events: CalendarEvent[];
 }
 
-function relativeIn(startSeconds: number, nowMs: number): string {
-  const diffMs = startSeconds * 1000 - nowMs;
-  if (diffMs <= 0) return 'now';
-  const minutes = Math.max(1, Math.round(diffMs / 60000));
-  if (minutes < 60) return `in ${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return rest > 0 ? `in ${hours}h ${rest}m` : `in ${hours}h`;
-}
-
 export function ScheduleMarquee({ events }: Props) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [holding, setHolding] = useState(false);
@@ -34,7 +24,7 @@ export function ScheduleMarquee({ events }: Props) {
     return events
       .filter((event) => {
         const eventStart = event.start * 1000;
-        return eventStart <= endMs && event.end * 1000 > nowMs;
+        return eventStart > nowMs && eventStart <= endMs && event.end * 1000 > nowMs;
       })
       .sort((a, b) => a.start - b.start);
   }, [events, nowMs]);
@@ -48,9 +38,6 @@ export function ScheduleMarquee({ events }: Props) {
       time: clockTime(event.start),
       datetime: new Date(event.start * 1000).toISOString(),
       title: location ? `${event.summary} · ${location}` : event.summary,
-      rel: event.start * 1000 <= nowMs && nowMs < event.end * 1000
-        ? `Now · until ${clockTime(event.end)}`
-        : relativeIn(event.start, nowMs),
     };
   });
 
@@ -65,7 +52,6 @@ export function ScheduleMarquee({ events }: Props) {
             {item.time}
           </time>
           <span class="sched__title">{item.title}</span>
-          <span class="sched__rel">{item.rel}</span>
         </li>
       ))}
     </ul>
@@ -86,7 +72,7 @@ export function ScheduleMarquee({ events }: Props) {
       <ul class="sr-only">
         {items.map((item) => (
           <li key={'sr-' + item.id}>
-            <time datetime={item.datetime}>{item.time}</time> {item.title}, {item.rel}
+            <time datetime={item.datetime}>{item.time}</time> {item.title}
           </li>
         ))}
       </ul>
