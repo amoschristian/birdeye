@@ -109,6 +109,9 @@ def _ingest_chat_events(app_cfg, events: list):
     for item in events[:50]:
         if not isinstance(item, dict):
             continue
+        # Muted guilds get no D-Bus pushes, so the extension path must not leak them into the queue/judgement.
+        if app_cfg.is_muted_guild(item.get("guildId")):
+            continue
         snippet = _clean_event_text(item.get("snippet"), 200)
         if not snippet:
             continue

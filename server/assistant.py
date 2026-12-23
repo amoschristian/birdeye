@@ -262,8 +262,13 @@ async def judge_chat_burst(app_id: str, conversation: str) -> None:
     )
     if not events:
         return
+    # Events the user has already seen in the open conversation (read_at set
+    # when a snapshot showed it read) are consumed without judging: a todo
+    # popup for a conversation they are actively chatting in is noise.
+    unread = [event for event in events if not event.get("read_at")]
     try:
-        await _judge_chat_events(app_id, conversation, events)
+        if unread:
+            await _judge_chat_events(app_id, conversation, unread)
     finally:
         # Consumed either way: re-judging the same burst on every restart or
         # new message would burn model calls for no new signal. A failed

@@ -57,7 +57,8 @@
       "enabled": true,
       "matchKeywords": [],
       "sound": "default",
-      "selfSenders": ["amos.christian"]
+      "selfSenders": ["amos.christian"],
+      "mutedGuilds": ["1391832426048651334", "339284294528794625"]
     },
     "google-chat": {
       "name": "Google Chat",

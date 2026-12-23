@@ -28,6 +28,13 @@ class AppConfig:
     enabled: bool = True
     # Sender names that are the owner, per app; used for server-side mine marking.
     selfSenders: list[str] = field(default_factory=list)
+    mutedGuilds: list[str] = field(default_factory=list)
+
+    def is_muted_guild(self, guild_id) -> bool:
+        cleaned = str(guild_id or "").strip()
+        if not cleaned:
+            return False
+        return cleaned in self.mutedGuilds
 
     def is_self_sender(self, sender: str) -> bool:
         cleaned = str(sender or "").strip().casefold()
@@ -141,6 +148,11 @@ class Config:
                 sound=app_data.get("sound", "default"),
                 enabled=app_data.get("enabled", True),
                 selfSenders=app_data.get("selfSenders", []),
+                mutedGuilds=[
+                    str(v).strip()
+                    for v in (app_data.get("mutedGuilds") or [])
+                    if str(v).strip()
+                ],
             )
         logger.info(f"Loaded {len(self.apps)} app config(s)")
 

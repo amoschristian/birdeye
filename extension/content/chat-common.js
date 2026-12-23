@@ -221,6 +221,7 @@
       }
       if (added.length === 0) return;
 
+      const guildId = cleanText(this._adapter.getGuildId?.() || '');
       for (const node of added) {
         if (!node || node.nodeType !== 1 || this._processed.has(node)) continue;
         this._processed.add(node);
@@ -249,6 +250,7 @@
           kind: parsed.kind === 'reaction' ? 'reaction' : 'message',
         };
         if (parsed.mine) event.mine = true;
+        if (guildId) event.guildId = guildId;
 
         const key = `${conversation}|${event.sender}|${event.ts}|${event.snippet}`;
         if (this._recentKeys.has(key)) continue;

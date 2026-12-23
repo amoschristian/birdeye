@@ -446,6 +446,7 @@
   if (IrisChatEventTracker) {
     const eventTracker = new IrisChatEventTracker('discord-work', {
       getConversation: () => openChannelName() || '',
+      getGuildId: () => { const m = /^\/channels\/(\d+)/.exec(location.pathname || ''); return m ? m[1] : ''; },
       getRoute: () => location.pathname || '',
       getRoot: () => messageRoot(),
       getMessageNodes: (root) => messageNodes(root),
