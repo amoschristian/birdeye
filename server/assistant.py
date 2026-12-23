@@ -38,7 +38,12 @@ logger = logging.getLogger(__name__)
 DEBOUNCE_SECONDS = 30.0
 MAX_BURST_SECONDS = 120.0
 CONTEXT_PRIOR = 3
-TODO_THRESHOLD = 0.75  # max(needs_check, needs_solution) at or above → a todo
+# Popup/TTS raw-score gate: MUST match the proposal finder in
+# dashboard/src/cockpit/CockpitApp.tsx and announce_pending in server/tts.py
+# (max(needs_check, needs_solution) * urgency / 2 >= 0.35). One threshold,
+# one place: the old max>=0.75 gate created rows that never popped
+# (raw<0.35) and missed rows that would have popped (raw>=0.35, max<0.75).
+PROPOSAL_MIN_RAW_SCORE = 0.35
 MAX_STATE_CHARS = 2500
 
 _TICKET_RE = re.compile(r"\b((?:PRODUCT|PAYROLL|SUPPORT)-\d+)\b", re.IGNORECASE)
@@ -435,11 +440,14 @@ async def _apply_decision(*, dedupe_prefix: str, title: str, snippet: str,
                           needs_solution: float, urgency: float,
                           model: str | None, summarize_text: str | None = None,
                           ticket_keys: list[str] | None = None) -> None:
-    strongest = max(needs_check, needs_solution)
-    if strongest < TODO_THRESHOLD:
+    needs_check = needs_check or 0
+    needs_solution = needs_solution or 0
+    urgency = urgency or 0
+    raw = max(needs_check, needs_solution) * urgency / 2
+    if raw < PROPOSAL_MIN_RAW_SCORE:
         logger.info(
             f"assistant: no todo ({source_type} {ticket_key or conversation!r} "
-            f"check={needs_check:.2f} solve={needs_solution:.2f} urgency={urgency:.2f})"
+            f"check={needs_check:.2f} solve={needs_solution:.2f} urgency={urgency:.2f} raw={raw:.2f})"
         )
         return
     kind = "solve" if needs_solution >= needs_check else "check"
